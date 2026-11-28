@@ -4,7 +4,7 @@ import { lineFinder } from "../lint/lint.ts";
 import { applyMigrations } from "../lint/migrations.ts";
 import { parseSyncConfig } from "../sync/config.ts";
 import { diffExposure } from "./diff.ts";
-import { type DiffedConfig, exposureDiffGithub, exposureDiffJson, formatExposureDiff, formatExposureDiffMarkdown } from "./diff-format.ts";
+import { type DiffedConfig, type DiffRun, exposureDiffGithub, exposureDiffJson, formatExposureDiff, formatExposureDiffMarkdown } from "./diff-format.ts";
 import { MATCHED_BY } from "./format.ts";
 import { exposureMap, type Schema } from "./map.ts";
 
@@ -297,7 +297,7 @@ describe("exposureDiffJson", () => {
   });
 });
 
-const NO_RUN = { notes: [], unreadable: [] };
+const NO_RUN: DiffRun = { notes: [], unreadable: [] };
 const markdown = (configs: DiffedConfig[], ref = "main", run = NO_RUN) => formatExposureDiffMarkdown(configs, ref, run);
 const github = (configs: DiffedConfig[], ref = "main", run = NO_RUN) => exposureDiffGithub(configs, ref, run);
 
