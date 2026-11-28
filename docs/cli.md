@@ -26,7 +26,7 @@ Every command exits 0 when it passes, 1 when it found something (a stale file, a
 | `--table <name>` | `explain` only: one table. |
 | `--migrations <dir>` | `lint` and `exposure`: the SQL migrations to read tables, primary keys, column comments and (for `lint`) RLS from. Default: `supabase/migrations`, when it exists. |
 | `--allow <rule>[:<name>]` | `lint` only: accept a rule's findings, all of them or those about one stream, bucket, table or policy. Repeatable. |
-| `--format <text\|json\|sarif\|github>` | `lint`: `json` prints one JSON object on stdout, each finding with its 1-based `line` and `column` where known; `sarif` one SARIF 2.1.0 log; `github` GitHub Actions annotations. Notes stay on stderr, and the exit code is the same in every format. `exposure` takes `text` or `json`. |
+| `--format <text\|json\|sarif\|github\|markdown>` | `lint`: `json` prints one JSON object on stdout, each finding with its 1-based `line` and `column` where known; `sarif` one SARIF 2.1.0 log; `github` GitHub Actions annotations. Notes stay on stderr, and the exit code is the same in every format. `exposure` takes `text` or `json`, and with `--against` also `markdown` (for a job summary) or `github` (annotations at the queries that reach more users). |
 | `-v`, `--version` | |
 | `-h`, `--help` | |
 
@@ -160,7 +160,7 @@ A column that likely holds personal data, sent to users other than the row's own
 Prints, for each table a sync config sends, who receives its rows and which columns, marking those whose name or comment marker looks personal. Like lint, it reads the sync config and the migrations only, needs no policy file, and finds the sync config where lint does.
 
 ```text
-samesight exposure [file ...] [--migrations <dir>] [--against <ref>] [--format text|json]
+samesight exposure [file ...] [--migrations <dir>] [--against <ref>] [--format text|json|markdown|github]
 ```
 
 `--migrations <dir>` names the SQL migrations whose tables give the columns a `SELECT *` sends, the primary keys that tie a row to its parent's owner, and the column comments that may hold a marker (default: `supabase/migrations`, when it exists). Without them, those columns are not known, no comment is read and every table is taken to be keyed by `id`, and it says so. `--format json` prints one JSON object on stdout instead of the text; notes stay on stderr.

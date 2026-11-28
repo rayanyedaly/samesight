@@ -217,6 +217,38 @@ $ echo $?
 
 `--format json` prints one object: `version` (1), `against` (the `ref` as given and its `commit` id), `files`, `migrations` (the directory read on disk, or `null`), `commitMigrations` (the one read from the commit, or `null` when the commit has none), `widened`, `changed`, `diffs` (one per file: its `file`, whether the commit holds it as `inCommit`, `widened`, `changed`, `kind` when sync rules became streams or the reverse, `tables` and `unread`) and `unreadable`. Each table has its `status` (`added`, `removed` or `changed`), `audience` (`before`, `after` and `direction`: `wider`, `narrower` or `changed`), `columns` (`added`, `removed`, `audience`, `renamed`, `personal` and whether the columns are `known` on each side) and `queries` (`added`, `removed` and `changed`); queries added, and unreadable queries added, have the `line` they start on in the file now. It is what `diffExposure` in `samesight/compiler` returns.
 
+Two more formats are for CI, and take `--against` only. `--format github` prints a GitHub Actions annotation for each table that reaches more users: an error where it surely does, a warning where it may, at each query the change added or edited (at every query that now sends the table when the change is elsewhere, a migration say), and a warning at each new query it cannot read. `--format markdown` prints the comparison for a job summary: the summary line first, then each file, with the tables that reach more users (or may) in full and the other changes folded under a `<details>`, then the notes and the files it could not compare. Every name and every SQL text from the files is in inline code or a code block, so a sync config cannot add a link, a mention, a heading or HTML to the page. The exit code is the same in every format. The [GitHub Action's exposure mode](ci.md#exposure-changes-on-pull-requests) runs both on pull requests.
+
+<!-- exposure-against-markdown:org-members -->
+`npx samesight exposure sync-config.yaml --migrations migrations --against HEAD --format markdown` writes:
+
+````markdown
+### Sync exposure compared with `HEAD`
+
+**1 table reaches more users, or more columns, than in `HEAD`: `notes`.**
+
+#### `sync-config.yaml`
+
+**`notes`: reaches more users**
+
+- was to: `only the row's owner (owner_id)`
+- now to: `every user`
+- columns wider: `id, title, body [free text, marked in its comment]`
+- query edited: `my_notes, query  (sync-config.yaml:12)`
+  - `was`
+    ```sql
+    SELECT id, title, body FROM notes WHERE owner_id = auth.user_id()
+    ```
+  - `now`
+    ```sql
+    SELECT id, title, body FROM notes
+    ```
+  - `was to only the row's owner (owner_id); now to every user`
+
+Columns are matched by name or a samesight comment marker, never by their data.
+````
+<!-- /exposure-against-markdown -->
+
 ## Limits
 
 - It matches names and markers, so it misses a column whose name gives nothing away (`info` holding phone numbers) and can flag one that holds nothing personal. Mark either in its comment.

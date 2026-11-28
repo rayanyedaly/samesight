@@ -45,7 +45,7 @@ When a coding agent writes the sync config or the migrations, lint can run after
 
 ## Lint and audit in CI
 
-The repository is also a GitHub Action: `mode: lint` annotates pull requests and can upload SARIF to code scanning, and `mode: audit` runs the audit on pull requests that change the sync config or the migrations. See [CI and the GitHub Action](docs/ci.md).
+The repository is also a GitHub Action: `mode: lint` annotates pull requests and can upload SARIF to code scanning, `mode: exposure` puts what a pull request does to who receives which tables and columns in the job summary and fails when one reaches more users, and `mode: audit` runs the audit on pull requests that change the sync config or the migrations. See [CI and the GitHub Action](docs/ci.md).
 
 ```yaml
 - uses: rayanyedaly/samesight@v0.1.0

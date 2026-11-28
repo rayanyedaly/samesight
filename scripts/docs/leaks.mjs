@@ -49,6 +49,11 @@
  *   <!-- /exposure-against -->        --migrations migrations --against HEAD` in a repository
  *                                     holding the example, committed, with the change applied
  *
+ * and may have
+ *
+ *   <!-- exposure-against-markdown:<name> -->  the same run with --format markdown, its output
+ *   <!-- /exposure-against-markdown -->        in a code block
+ *
  *   node scripts/docs/leaks.mjs           rewrite the blocks
  *   node scripts/docs/leaks.mjs --check   exit 1 if any block differs from a fresh run
  *
@@ -194,7 +199,7 @@ function exposureBlock(name) {
  * `samesight exposure --against HEAD` on an exposure example: in a new repository holding the
  * example, committed, with sync-config.changed.yaml put in place of sync-config.yaml.
  */
-function exposureAgainstBlock(name) {
+function exposureAgainstBlock(name, format = "text") {
   const { dir } = exposureExample(name);
   const changed = join(dir, "sync-config.changed.yaml");
   if (!existsSync(changed)) fail(`${EXPOSURE_DOC} has an exposure-against block for ${name}, but ${EXPOSURE_EXAMPLES}/${name} has no sync-config.changed.yaml`);
@@ -213,10 +218,15 @@ function exposureAgainstBlock(name) {
     git("add", "-A");
     git("commit", "-q", "-m", "example");
     cpSync(changed, join(repo, "sync-config.yaml"));
-    const exposureArgs = ["exposure", "sync-config.yaml", "--migrations", "migrations", "--against", "HEAD"];
+    const exposureArgs = ["exposure", "sync-config.yaml", "--migrations", "migrations", "--against", "HEAD", ...(format === "text" ? [] : ["--format", format])];
     const r = spawnSync(process.execPath, [CLI, ...exposureArgs], { cwd: repo, env: gitEnv, encoding: "utf8" });
     // 0 or 1 is what it found; 2 means it could not run.
     if (r.status !== 0 && r.status !== 1) throw new Error(`samesight ${exposureArgs.join(" ")} on ${EXPOSURE_EXAMPLES}/${name} exited ${r.status}: ${r.stderr || r.error}`);
+    if (format === "markdown") {
+      // Longer than any fence in the output, so the block holds it whole.
+      const fence = "`".repeat(Math.max(3, ...(r.stdout.match(/`+/g) ?? []).map((run) => run.length + 1)));
+      return [`\`npx samesight ${exposureArgs.join(" ")}\` writes:`, "", `${fence}markdown`, ...lines(r.stdout), fence];
+    }
     return [
       "`sync-config.yaml`, changed:",
       "",
@@ -307,11 +317,18 @@ const exposureNames = readdirSync(join(ROOT, EXPOSURE_EXAMPLES))
 const exposureBefore = readFileSync(join(ROOT, EXPOSURE_DOC), "utf8");
 const exposureSeen = new Set();
 const exposureStale = [];
-const exposureAfter = exposureBefore.replace(/^<!-- (exposure-example|exposure-against|exposure):([a-z0-9-]+) -->\n[\s\S]*?^<!-- \/\1 -->$/gm, (block, kind, name) => {
+const exposureAfter = exposureBefore.replace(/^<!-- (exposure-example|exposure-against-markdown|exposure-against|exposure):([a-z0-9-]+) -->\n[\s\S]*?^<!-- \/\1 -->$/gm, (block, kind, name) => {
   if (!exposureNames.includes(name)) fail(`${EXPOSURE_DOC} has a ${kind} block for ${name}, but there is no ${EXPOSURE_EXAMPLES}/${name}`);
   if (exposureSeen.has(`${kind}:${name}`)) fail(`${EXPOSURE_DOC} has two ${kind} blocks for ${name}`);
   exposureSeen.add(`${kind}:${name}`);
-  const body = kind === "exposure" ? exposureBlock(name) : kind === "exposure-against" ? exposureAgainstBlock(name) : exampleBlock(exposureExample(name));
+  const body =
+    kind === "exposure"
+      ? exposureBlock(name)
+      : kind === "exposure-against"
+        ? exposureAgainstBlock(name)
+        : kind === "exposure-against-markdown"
+          ? exposureAgainstBlock(name, "markdown")
+          : exampleBlock(exposureExample(name));
   const out = [`<!-- ${kind}:${name} -->`, ...body, `<!-- /${kind} -->`].join("\n");
   if (out !== block) exposureStale.push(`${kind}:${name}`);
   return out;
