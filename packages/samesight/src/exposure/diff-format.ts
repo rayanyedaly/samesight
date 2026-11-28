@@ -7,9 +7,11 @@
 
 import { type Audience, audienceText } from "../lint/audience.ts";
 import { type ExposureDiff, type QueryChange, surelyWidens, type TableDiff, type Unread, widens } from "./diff.ts";
+import { command } from "../lint/github.ts";
+import { repoPath, type Unreadable } from "../lint/finding.ts";
 import { columnText, MATCHED_BY } from "./format.ts";
 import type { ExposureMap } from "./map.ts";
-import { named, safe } from "./text.ts";
+import { mdBlock, mdCode, named, safe } from "./text.ts";
 
 /** One sync config compared with the commit. */
 export interface DiffedConfig {
@@ -25,18 +27,28 @@ export interface DiffedConfig {
 }
 
 /**
+ * One line of a table's block: a label (empty for a line that goes with the one above it), its
+ * text, and SQL shown after the text, on the same line in text and as a code block in Markdown.
+ */
+interface Entry {
+  label: string;
+  text: string;
+  sql?: string;
+}
+
+/**
  * A labelled line of a block, its text lined up with the others'. Text from the files is put
  * on the line whole, so no name or SQL can start a line of its own.
  */
 const line = (label: string, text: string) => `  ${label.padEnd(16)}  ${safe(text)}`;
-
+const entryLine = (e: Entry) => line(e.label, e.sql === undefined ? e.text : `${e.text}  ${oneLine(e.sql)}`);
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** The text for each config, then one line saying what reaches more users than in the commit. */
 export function formatExposureDiff(configs: DiffedConfig[], ref: string): string {
   const sections = configs.map((c) => configText(c, ref).join("\n\n"));
-  return [...sections, summary(configs, ref), MATCHED_BY].join("\n\n");
+  return [...sections, summary(configs, ref, named), MATCHED_BY].join("\n\n");
 }
 
 function configText(c: DiffedConfig, ref: string): string[] {
@@ -44,17 +56,22 @@ function configText(c: DiffedConfig, ref: string): string[] {
   const head = `== ${named(file)}, against ${named(ref)} ==`;
   if (!diff.changed) return [head, "No change."];
   const kind = diff.kind ? [`Was ${kindName(diff.kind.before)}, now ${kindName(diff.kind.after)}.`] : [];
-  const unread = [
-    ...diff.unread.added.map((u) => safe(`could not read: ${queryName(c, u)}: ${u.reason}`)),
-    ...diff.unread.removed.map((u) => safe(`read now, could not before: ${u.stream}, ${u.query}`)),
+  const unread = unreadEntries(c).map((e) => safe(`${e.label}: ${e.text}`));
+  return [head, ...kind, ...diff.tables.map((t) => [`${named(t.table)}: ${tableTitle(t)}`, ...tableEntries(c, t).map(entryLine)].join("\n")), ...(unread.length ? [unread.join("\n")] : [])];
+}
+
+/** The queries the change made unreadable, and those it made readable. */
+function unreadEntries(c: DiffedConfig): Entry[] {
+  return [
+    ...c.diff.unread.added.map((u) => ({ label: "could not read", text: `${queryName(c, u)}: ${u.reason}` })),
+    ...c.diff.unread.removed.map((u) => ({ label: "read now, could not before", text: `${u.stream}, ${u.query}` })),
   ];
-  return [head, ...kind, ...diff.tables.map((t) => tableText(c, t)), ...(unread.length ? [unread.join("\n")] : [])];
 }
 
 const kindName = (k: ExposureMap["kind"]) => (k === "streams" ? "sync streams" : "sync rules");
 
 /** What happened to the table, in its title. */
-function title(t: TableDiff): string {
+function tableTitle(t: TableDiff): string {
   if (t.status === "added") return t.columns.known.before ? "newly sent" : "sent now (a query that could not be read may have sent it before)";
   if (t.status === "removed") return "no longer sent";
   // The table's audience first; what else it sends more of, where the audience does not say it.
@@ -71,20 +88,21 @@ function title(t: TableDiff): string {
   }
 }
 
-function tableText(c: DiffedConfig, t: TableDiff): string {
-  const out = [`${named(t.table)}: ${title(t)}`];
+/** The lines under a table's title: what changed in who receives it, its columns and its queries. */
+function tableEntries(c: DiffedConfig, t: TableDiff): Entry[] {
+  const out: Entry[] = [];
   const { before, after } = t.audience;
-  if (t.status === "added" && after) out.push(line("to", audienceText(after)));
-  else if (t.status === "removed" && before) out.push(line("was to", audienceText(before)));
-  else if (t.audience.direction && before && after) out.push(line("was to", audienceText(before)), line("now to", audienceText(after)));
+  if (t.status === "added" && after) out.push(entry("to", audienceText(after)));
+  else if (t.status === "removed" && before) out.push(entry("was to", audienceText(before)));
+  else if (t.audience.direction && before && after) out.push(entry("was to", audienceText(before)), entry("now to", audienceText(after)));
 
-  for (const [to, names] of grouped(t.columns.added.map((col) => [col.audience, columnText(col)]))) out.push(line("columns added", `${names.join(", ")}: to ${to}`));
+  for (const [to, names] of grouped(t.columns.added.map((col) => [col.audience, columnText(col)]))) out.push(entry("columns added", `${names.join(", ")}: to ${to}`));
   // A column a * the schema did not know may have sent: listed because it now surely reaches more users.
   const maybe = t.columns.added.filter((col) => col.before);
-  if (maybe.length) out.push(line("", `(${maybe.map((col) => col.name).join(", ")} may have been sent before by a * whose columns were not known)`));
+  if (maybe.length) out.push(entry("", `(${maybe.map((col) => col.name).join(", ")} may have been sent before by a * whose columns were not known)`));
   if (t.status !== "removed") {
     const dropped = t.columns.removed.map((col) => columnText(col));
-    if (dropped.length) out.push(line("columns dropped", dropped.join(", ")));
+    if (dropped.length) out.push(entry("columns dropped", dropped.join(", ")));
   }
   // Columns that moved as the table did need only their names; others say from whom to whom.
   const tableChange = changeText(t.audience);
@@ -98,27 +116,29 @@ function tableText(c: DiffedConfig, t: TableDiff): string {
       const key = changeText(col.change);
       byChange.set(key, [...(byChange.get(key) ?? []), columnText(col)]);
     }
-    for (const [change, names] of byChange) out.push(line(label, change === tableChange ? names.join(", ") : `${names.join(", ")}: ${change}`));
+    for (const [change, names] of byChange) out.push(entry(label, change === tableChange ? names.join(", ") : `${names.join(", ")}: ${change}`));
   }
   if (t.status === "changed" && t.columns.known.before !== t.columns.known.after) {
-    out.push(line("columns", t.columns.known.after ? "all known now; some were not before (a * the schema did not define, or a query that could not be read)" : "not all known now (a * the schema does not define, or a query that cannot be read)"));
+    out.push(entry("columns", t.columns.known.after ? "all known now; some were not before (a * the schema did not define, or a query that could not be read)" : "not all known now (a * the schema does not define, or a query that cannot be read)"));
   }
   for (const r of t.columns.renamed) {
     const change = r.change?.before && r.change.after ? `; was to ${audienceText(r.change.before)}, now to ${audienceText(r.change.after)}` : "";
-    out.push(line("columns renamed", `${columnText(r)} (was ${r.was})${change}`));
+    out.push(entry("columns renamed", `${columnText(r)} (was ${r.was})${change}`));
   }
   for (const p of t.columns.personal) {
     const tag = (m: typeof p.before) => (m ? `${m.category}${m.source === "comment" ? ", marked in its comment" : ", by its name"}` : "not personal");
-    out.push(line("personal", `${p.name}: was ${tag(p.before)}, now ${tag(p.after)}`));
+    out.push(entry("personal", `${p.name}: was ${tag(p.before)}, now ${tag(p.after)}`));
   }
 
   if (t.status === "changed") {
-    for (const q of t.queries.added) out.push(line("query added", `${queryName(c, q)}: to ${audienceText(q.audience)}`));
-    for (const q of t.queries.removed) out.push(line("query dropped", `${q.stream}, ${q.query}: was to ${audienceText(q.audience)}`));
+    for (const q of t.queries.added) out.push(entry("query added", `${queryName(c, q)}: to ${audienceText(q.audience)}`));
+    for (const q of t.queries.removed) out.push(entry("query dropped", `${q.stream}, ${q.query}: was to ${audienceText(q.audience)}`));
   }
   for (const q of t.queries.changed) out.push(...changedQuery(c, t, q));
-  return out.join("\n");
+  return out;
 }
+
+const entry = (label: string, text: string): Entry => ({ label, text });
 
 /** An audience change in words, or "" when a side is missing. */
 const changeText = (c: { before?: Audience; after?: Audience }) => (c.before && c.after ? `was to ${audienceText(c.before)}, now to ${audienceText(c.after)}` : "");
@@ -139,20 +159,20 @@ function queryName(c: DiffedConfig, q: { stream: string; query: string; sql: str
   return `${q.stream}, ${q.query}  (${at ? `${c.file}:${at.line}` : c.file})`;
 }
 
-function changedQuery(c: DiffedConfig, t: TableDiff, q: QueryChange): string[] {
+function changedQuery(c: DiffedConfig, t: TableDiff, q: QueryChange): Entry[] {
   const now = c.after.tables.find((x) => x.table === t.table)?.queries.find((x) => x.stream === q.stream && x.query === q.query.after);
   const label = q.query.before === q.query.after ? q.query.after : `${q.query.after} (was ${q.query.before})`;
-  const out = [line("query edited", now ? queryName(c, { ...now, query: label }) : `${q.stream}, ${label}`)];
-  if (q.sql) out.push(line("", `was  ${oneLine(q.sql.before)}`), line("", `now  ${oneLine(q.sql.after)}`));
-  if (q.audience?.before && q.audience.after) out.push(line("", `was to ${audienceText(q.audience.before)}; now to ${audienceText(q.audience.after)}`));
+  const out = [entry("query edited", now ? queryName(c, { ...now, query: label }) : `${q.stream}, ${label}`)];
+  if (q.sql) out.push({ label: "", text: "was", sql: q.sql.before }, { label: "", text: "now", sql: q.sql.after });
+  if (q.audience?.before && q.audience.after) out.push(entry("", `was to ${audienceText(q.audience.before)}; now to ${audienceText(q.audience.after)}`));
   for (const d of q.decidedBy ?? []) {
-    if (d.before !== undefined && d.after !== undefined) out.push(line("", `${d.name} was  ${oneLine(d.before)}`), line("", `${d.name} now  ${oneLine(d.after)}`));
-    else if (d.after !== undefined) out.push(line("", `${d.name} added  ${oneLine(d.after)}`));
-    else if (d.before !== undefined) out.push(line("", `${d.name} dropped  ${oneLine(d.before)}`));
+    if (d.before !== undefined && d.after !== undefined) out.push({ label: "", text: `${d.name} was`, sql: d.before }, { label: "", text: `${d.name} now`, sql: d.after });
+    else if (d.after !== undefined) out.push({ label: "", text: `${d.name} added`, sql: d.after });
+    else if (d.before !== undefined) out.push({ label: "", text: `${d.name} dropped`, sql: d.before });
   }
-  if (q.autoSubscribe) out.push(line("", q.autoSubscribe.after ? "now sent to every device without the app asking" : "now sent only when the app subscribes"));
-  if (q.columns?.added.length) out.push(line("", `sends now: ${q.columns.added.join(", ")}`));
-  if (q.columns?.removed.length) out.push(line("", `no longer sends: ${q.columns.removed.join(", ")}`));
+  if (q.autoSubscribe) out.push(entry("", q.autoSubscribe.after ? "now sent to every device without the app asking" : "now sent only when the app subscribes"));
+  if (q.columns?.added.length) out.push(entry("", `sends now: ${q.columns.added.join(", ")}`));
+  if (q.columns?.removed.length) out.push(entry("", `no longer sends: ${q.columns.removed.join(", ")}`));
   return out;
 }
 
@@ -160,12 +180,12 @@ function changedQuery(c: DiffedConfig, t: TableDiff, q: QueryChange): string[] {
 const oneLine = (sql: string) => sql.replace(/[\p{Cc}\u2028\u2029\s]+/gu, " ").trim();
 
 /** What reaches more users than in the commit, over every config; never that the rest is safe. */
-function summary(configs: DiffedConfig[], ref: string): string {
-  const name = (c: DiffedConfig, t: TableDiff) => (configs.length > 1 ? `${named(t.table)} (${named(c.file)})` : named(t.table));
+function summary(configs: DiffedConfig[], ref: string, show: (name: string) => string): string {
+  const name = (c: DiffedConfig, t: TableDiff) => (configs.length > 1 ? `${show(t.table)} (${show(c.file)})` : show(t.table));
   const sure = configs.flatMap((c) => c.diff.tables.filter(surelyWidens).map((t) => name(c, t)));
   const maybe = configs.flatMap((c) => c.diff.tables.filter((t) => widens(t) && !surelyWidens(t)).map((t) => name(c, t)));
   const unread = configs.reduce((n, c) => n + c.diff.unread.added.length, 0);
-  const against = named(ref);
+  const against = show(ref);
   const unsure = [
     ...(maybe.length ? [`${count(maybe.length, "table")} may send more, since not all ${maybe.length === 1 ? "its" : "their"} columns are known now: ${maybe.join(", ")}.`] : []),
     ...(unread ? [`${count(unread, "query", "queries")} that cannot be read ${unread === 1 ? "is" : "are"} new since ${against}, and may send anything.`] : []),
@@ -205,4 +225,93 @@ export function exposureDiffJson(
     }),
     unreadable: run.unreadable,
   };
+}
+
+/** What the run said besides the comparison: notes, and the files it could not compare. */
+export interface DiffRun {
+  notes: string[];
+  unreadable: Unreadable[];
+}
+
+/**
+ * The comparison as Markdown, for a pull request's job summary: the summary first, then each
+ * config with the tables that reach more users (or may) shown, the other changes folded away.
+ * Every name and SQL from the files is in inline code or a code block, so a sync config cannot
+ * add links, mentions, headings or HTML to the page.
+ */
+export function formatExposureDiffMarkdown(configs: DiffedConfig[], ref: string, run: DiffRun): string {
+  const out = [`### Sync exposure compared with ${mdCode(named(ref))}`];
+  if (configs.length) out.push(`**${summary(configs, ref, (name) => mdCode(named(name)))}**`);
+  for (const c of configs) {
+    out.push(`#### ${mdCode(named(c.file))}`);
+    if (!c.inCommit) out.push(`Not in ${mdCode(named(ref))}, so all it sends counts as newly sent.`);
+    if (!c.diff.changed) {
+      out.push("No change.");
+      continue;
+    }
+    if (c.diff.kind) out.push(`Was ${kindName(c.diff.kind.before)}, now ${kindName(c.diff.kind.after)}.`);
+    const shown = c.diff.tables.filter(widens);
+    const folded = c.diff.tables.filter((t) => !widens(t));
+    for (const t of shown) out.push(tableMarkdown(c, t));
+    if (folded.length) {
+      const what = count(folded.length, shown.length ? "other changed table" : "changed table");
+      out.push(`<details><summary>${what}</summary>`, ...folded.map((t) => tableMarkdown(c, t)), "</details>");
+    }
+    const unread = unreadEntries(c);
+    if (unread.length) out.push(markdownEntries(unread).join("\n"));
+  }
+  if (run.unreadable.length) out.push("**Could not compare**", mdBlock(run.unreadable.map((u) => `${named(u.file)}: ${u.error}`).join("\n")));
+  if (run.notes.length) out.push("**Notes**", mdBlock(run.notes.join("\n")));
+  out.push(MATCHED_BY);
+  return out.join("\n\n");
+}
+
+function tableMarkdown(c: DiffedConfig, t: TableDiff): string {
+  return [`**${mdCode(named(t.table))}: ${tableTitle(t)}**`, "", ...markdownEntries(tableEntries(c, t))].join("\n");
+}
+
+/** Entries as a list: a labelled one a bullet, an unlabelled one a bullet under it, SQL a code block under that. */
+function markdownEntries(entries: Entry[]): string[] {
+  const out: string[] = [];
+  let parent = false;
+  for (const e of entries) {
+    const under = !e.label && parent;
+    if (e.label) parent = true;
+    out.push(`${under ? "  - " : "- "}${e.label ? `${e.label}: ${mdCode(e.text)}` : mdCode(e.text)}`);
+    if (e.sql !== undefined) out.push(mdBlock(e.sql, under ? "    " : "  ", "sql"));
+  }
+  return out;
+}
+
+/**
+ * GitHub Actions annotations for what reaches more users than in `ref`: an error where it
+ * surely does, a warning where it may, at each query of the table the change added or edited
+ * (every query that now sends the table, when the change is elsewhere, such as a migration).
+ */
+export function exposureDiffGithub(configs: DiffedConfig[], ref: string, run: DiffRun): string {
+  const title = "samesight exposure";
+  const against = named(ref);
+  const lines: string[] = [];
+  for (const c of configs) {
+    const file = repoPath(c.file);
+    for (const t of c.diff.tables.filter(widens)) {
+      const message = safe(`${named(t.table)}: ${tableTitle(t)}, compared with ${against}`);
+      const at = queryLines(c, t);
+      for (const line of at.length ? at : [undefined]) lines.push(command(surelyWidens(t) ? "error" : "warning", { file, line, title }, message));
+    }
+    for (const u of c.diff.unread.added) {
+      lines.push(command("warning", { file, line: c.lineOf(u.sql)?.line, title }, safe(`${u.stream}, ${u.query} cannot be read (${u.reason}) and is new since ${against}, so it may send anything`)));
+    }
+  }
+  for (const u of run.unreadable) lines.push(command("error", { title }, safe(`${named(u.file)}: ${u.error}`)));
+  return lines.join("\n");
+}
+
+/** The lines of the queries a change to the table added or edited, else of all that now send it; sorted, once each. */
+function queryLines(c: DiffedConfig, t: TableDiff): number[] {
+  const now = c.after.tables.find((x) => x.table === t.table)?.queries ?? [];
+  const edited = t.queries.changed.flatMap((q) => now.filter((x) => x.stream === q.stream && x.query === q.query.after));
+  const touched = [...t.queries.added, ...edited];
+  const lines = (touched.length ? touched : now).map((q) => c.lineOf(q.sql)?.line).filter((n): n is number => n !== undefined);
+  return [...new Set(lines)].sort((a, b) => a - b);
 }
