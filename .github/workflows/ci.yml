@@ -282,8 +282,9 @@ jobs:
             0 | 1) ;;
             *) echo "exposure against the base ended with exit code '$EXIT_CODE'" >&2; exit 1 ;;
           esac
+          # By commit id, or on a pull request by its branch while the branch still points there.
           want='^### Sync exposure compared with `[0-9a-f]{40}`$'
-          [ "$EVENT" = pull_request ] && want="^### Sync exposure compared with \`origin/$BASE_REF\`\$"
+          [ "$EVENT" = pull_request ] && want="^### Sync exposure compared with \`(origin/$BASE_REF|[0-9a-f]{40})\`\$"
           if ! grep -qE "$want" "$REPORT"; then
             echo "the report at '$REPORT' does not start with the base it compared with:" >&2
             sed 's/^/| /' "$REPORT" >&2
