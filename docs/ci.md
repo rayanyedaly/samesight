@@ -3,7 +3,7 @@
 Samesight ships a GitHub Action at the root of its repository, `rayanyedaly/samesight`. It runs in one of three modes:
 
 - **`lint`** runs `samesight lint` on your sync config and SQL migrations. It catches known leak patterns, such as a stream query no token value limits, in seconds. It needs no database, no Docker and no policy file. Findings show as annotations on the pull request, and as code scanning alerts if you upload the SARIF file.
-- **`exposure`** runs `samesight exposure --against` on the sync config: what the pull request does to who receives which tables and columns, compared with its base. It reads files only, in seconds, and fails when a table or column reaches more users than before.
+- **`exposure`** runs `samesight exposure --against` on the sync config: what the pull request does to who receives which tables and columns, compared with its base. It reads the files and git history only (fetching the base when the checkout lacks it), in seconds, and fails when a table or column reaches more users than before, or may.
 - **`audit`** runs `samesight-verify audit`. It starts the project's local Supabase stack, starts its own PowerSync service, and compares what each device receives with what RLS returns for the same user. It tests the rows themselves, so it catches what lint cannot. It needs a runner with Docker and takes several minutes.
 
 A common setup is lint and exposure on every pull request that changes the sync config or the migrations, and audit on the same pull requests when Docker is available.
@@ -114,7 +114,7 @@ In audit mode the action:
 
 The job summary can be read by anyone who can read the workflow run. The report holds the run's generated rows, its flags and local paths; see [`--report`](verify.md#options).
 
-Besides the report, the action changes the job it runs in. Without `version: installed` it sets up Node `node-version` for the steps after it, and puts the commands it installs first on the PATH: `samesight` in lint mode, `samesight-verify`, `samesight` and `supabase` in audit mode (`supabase` also with `version: installed`, when none is on the PATH). In audit mode, when `config.toml` names a `signing_keys_path` file that is missing, empty or `[]`, it writes a new local signing key there (in your checkout, unless the path is absolute); and when it started Supabase, it stops it with `--no-backup`, which deletes the stack's data.
+Besides the report, the action changes the job it runs in. Without `version: installed` it sets up Node `node-version` for the steps after it, and puts the commands it installs first on the PATH: `samesight` in lint and exposure modes, `samesight-verify`, `samesight` and `supabase` in audit mode (`supabase` also with `version: installed`, when none is on the PATH). In audit mode, when `config.toml` names a `signing_keys_path` file that is missing, empty or `[]`, it writes a new local signing key there (in your checkout, unless the path is absolute); and when it started Supabase, it stops it with `--no-backup`, which deletes the stack's data. In exposure mode, when the checkout lacks the commit it compares with, it fetches it from `origin` (one commit deep in a shallow checkout), and the base branch into `refs/remotes/origin/<branch>`.
 
 The verifier refuses to run where `NODE_ENV` is set to anything but `development` or `test`, or where variables a hosting platform sets (`VERCEL`, `FLY_APP_NAME` and others) are present. Do not set them in this job.
 
@@ -150,11 +150,11 @@ jobs:
 
 What it compares with:
 
-- **On a pull request**, the base commit from the event. The default `actions/checkout` checks out the pull request merged into its base, so the comparison is the pull request's own change. It is named `origin/<base branch>` in the summary when the branch still points at that commit, and by its commit id otherwise. A checkout of another commit (the pull request's head, with `ref:` set to its SHA, say) also counts what the base gained since the branch left it as undone, so the step warns about it.
+- **On a pull request**, its base. The default `actions/checkout` checks out the pull request merged into its base, and the action compares with that merge's first parent, so the comparison is the pull request's own change. It is named `origin/<base branch>` in the summary when the branch still points at that commit, and by its commit id otherwise. A checkout of another commit (the pull request's head, with `ref:` set to its SHA, say) is compared with the base commit the event names, which also counts what the base gained since the branch left it as undone, so the step warns about it.
 - **On a push**, the commit before it (`github.event.before`). A push that creates a branch names none, so set `against`.
-- **Otherwise**, or to compare with something else, set `against` to a commit id, a branch, or a tag.
+- **Otherwise** (`pull_request_target` and `workflow_dispatch` among them), or to compare with something else, set `against` to a commit id, a branch, or a tag.
 
-The default checkout is shallow (`fetch-depth: 1`). The action fetches the base itself, one commit deep, when it is a commit id or `origin/<branch>`; for another name (`main`, a tag), set `against: origin/main` or check out with `fetch-depth: 0`. `actions/checkout` keeps the token for this fetch by default; with `persist-credentials: false`, fetch the base before the action.
+The default checkout is shallow (`fetch-depth: 1`). The action fetches what it compares with when the checkout lacks it and it is a commit id or `origin/<branch>`. Name a branch as `origin/main`, not `main`: a pull request's checkout has no local branches, even with full history. For a tag, check out with `fetch-depth: 0`. In a private repository the fetch needs the token `actions/checkout` keeps by default; with `persist-credentials: false`, fetch the base before the action.
 
 A change that reaches more users on purpose (a table made public, a new column the team shares) still fails the step. To report without failing, set `continue-on-error: true` on the step: the summary and annotations stay, and the job passes. Later steps can read `exit-code` (1: something reaches more users, or may; 2: it could not run).
 
@@ -171,8 +171,8 @@ Run it on `pull_request`, not `pull_request_target`: the action only reads files
 | `node-version` | `22` | The Node version to set up, unless `version` is `installed`. Samesight needs 22.18 or newer. |
 | `upload-sarif` | `false` | Lint mode: upload the SARIF file to code scanning. |
 | `sarif-category` | `samesight` | Lint mode: the code scanning category of the upload. Give each job its own when one repository lints more than one sync config. |
-| `against` | the pull request's base, or the commit before a push | Exposure mode: the commit to compare with, a commit id, a branch or a tag. See [what it compares with](#exposure-changes-on-pull-requests). |
-| `args` | | Extra flags for `samesight lint`, `samesight-verify audit` or `samesight exposure`, such as `--allow unscoped-query:customers` or `--runs 4 --seed 7`, split on spaces and newlines (no quoting). |
+| `against` | on `pull_request`, its base; on `push`, the commit before it | Exposure mode only (refused in the others): the commit to compare with, a commit id, `origin/<branch>` or a tag. See [what it compares with](#exposure-changes-on-pull-requests). |
+| `args` | | Extra flags for `samesight lint`, `samesight-verify audit` or `samesight exposure`, such as `--allow unscoped-query:customers` or `--runs 4 --seed 7`, split on spaces and newlines (no quoting). In exposure mode the action sets `--against` and `--format` itself and refuses them here; `--migrations <dir>` is the one to use. |
 | `supabase-version` | `2.122.0` | Audit mode: the Supabase CLI version to install from npm. |
 | `exclude` | every service but Postgres, Auth, REST and the gateway | Audit mode: the Supabase services `supabase start` does not start (its `-x` list). |
 
@@ -214,7 +214,7 @@ Pin the action to a release tag or, stricter, to a full commit SHA, and pin `ver
 
 The actions it uses itself, `actions/setup-node` and `github/codeql-action/upload-sarif`, are pinned to commit SHAs in `action.yml`. An exact `version` pins `samesight` and `@samesight/verify`, not every package they depend on, since the action installs them without a lockfile; for that, use `version: installed` with your own lockfile.
 
-`version: latest` installs whatever npm has on the day of the run, so a new release can change your results, or fail a run that passed, with no change in your repository. Before 1.0, a minor version may change what lint and audit report; the [changelog](../CHANGELOG.md) lists each change.
+`version: latest` installs whatever npm has on the day of the run, so a new release can change your results, or fail a run that passed, with no change in your repository. Before 1.0, a minor version may change what lint, exposure and audit report; the [changelog](../CHANGELOG.md) lists each change.
 
 ## When a run fails
 
