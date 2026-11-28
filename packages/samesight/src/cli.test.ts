@@ -294,10 +294,14 @@ describe("samesight exposure --against", () => {
     expect(md.code).toBe(1);
     expect(md.stdout).toContain("Not in `main`, so all it sends counts as newly sent.");
     expect(md.stdout).not.toContain("**Notes**");
+    const bare = repo({ "sync-config.yaml": config(OWN) });
+    const noted = await run(["exposure", "--against", "main", "--format", "markdown"], bare);
+    expect(noted.stdout).toContain("**Notes**\n\n```\nno supabase/migrations here, so the columns a SELECT * sends are not known");
     put(dir, { "sync-config.yaml": "streams: [" });
     const bad = await run(["exposure", "--against", "main", "--format", "markdown"], dir);
     expect(bad.code).toBe(2);
     expect(bad.stdout).toContain("**Could not compare**\n\n```\nsync-config.yaml: cannot be read as a sync config:");
+    expect(bad.stdout).not.toContain("No change");
     const gh = await run(["exposure", "--against", "main", "--format", "github"], dir);
     expect(gh.code).toBe(2);
     expect(gh.stdout).toMatch(/^::error title=samesight exposure::sync-config.yaml: cannot be read as a sync config: /);

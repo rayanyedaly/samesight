@@ -73,7 +73,8 @@ const kindName = (k: ExposureMap["kind"]) => (k === "streams" ? "sync streams" :
 /** What happened to the table, in its title. */
 function tableTitle(t: TableDiff): string {
   if (t.status === "added") return t.columns.known.before ? "newly sent" : "sent now (a query that could not be read may have sent it before)";
-  if (t.status === "removed") return "no longer sent";
+  // Columns no longer all known: a query it cannot read now may still send the table.
+  if (t.status === "removed") return widens(t) ? "no longer sent by a query it can read; one it cannot read may send it" : "no longer sent";
   // The table's audience first; what else it sends more of, where the audience does not say it.
   const more = surelyWidens(t) ? "sends more" : widens(t) ? "may send more" : "";
   switch (t.audience.direction) {
@@ -258,9 +259,10 @@ export function formatExposureDiffMarkdown(configs: DiffedConfig[], ref: string,
       out.push(`<details><summary>${what}</summary>`, ...folded.map((t) => tableMarkdown(c, t)), "</details>");
     }
     const unread = unreadEntries(c);
-    if (unread.length) out.push(markdownEntries(unread).join("\n"));
+    // Under a paragraph of their own: right after a table's list, they would join it.
+    if (unread.length) out.push("**Queries it cannot read, or can read now**", markdownEntries(unread).join("\n"));
   }
-  if (run.unreadable.length) out.push("**Could not compare**", mdBlock(run.unreadable.map((u) => `${named(u.file)}: ${u.error}`).join("\n")));
+  if (run.unreadable.length) out.push("**Could not compare**", mdBlock(run.unreadable.map((u) => `${u.file}: ${u.error}`).join("\n")));
   if (run.notes.length) out.push("**Notes**", mdBlock(run.notes.join("\n")));
   out.push(MATCHED_BY);
   return out.join("\n\n");
@@ -303,7 +305,7 @@ export function exposureDiffGithub(configs: DiffedConfig[], ref: string, run: Di
       lines.push(command("warning", { file, line: c.lineOf(u.sql)?.line, title }, safe(`${u.stream}, ${u.query} cannot be read (${u.reason}) and is new since ${against}, so it may send anything`)));
     }
   }
-  for (const u of run.unreadable) lines.push(command("error", { title }, safe(`${named(u.file)}: ${u.error}`)));
+  for (const u of run.unreadable) lines.push(command("error", { title }, safe(`${u.file}: ${u.error}`)));
   return lines.join("\n");
 }
 

@@ -331,6 +331,12 @@ describe("formatExposureDiffMarkdown", () => {
     );
   });
 
+  it("a table no query it can read sends, which one it cannot read may, is not just 'no longer sent'", () => {
+    const c = diffed(streams({ n: [OWN_NOTES] }), streams({ n: ["SELECT * FROM notes UNION SELECT * FROM notes"] }));
+    expect(markdown([c])).toContain("**`notes`: no longer sent by a query it can read; one it cannot read may send it**");
+    expect(text([c])).toContain("notes: no longer sent by a query it can read; one it cannot read may send it");
+  });
+
   it("says when nothing changed, file by file", () => {
     const yaml = streams({ s: [OWN_LISTS] });
     expect(markdown([diffed(yaml, yaml)])).toBe(
@@ -354,7 +360,7 @@ describe("formatExposureDiffMarkdown", () => {
     const out = markdown([c], "main", { notes: ["no supabase/migrations in main"], unreadable: [{ file: "b.yaml", error: "cannot be read as a sync config: bad" }] });
     expect(out).toContain("Not in `main`, so all it sends counts as newly sent.");
     expect(out).toContain("Was sync rules, now sync streams.");
-    expect(out).toMatch(/^- could not read: `t, queries\[0\] {2}\(sync-config\.yaml:\d+\): /m);
+    expect(out).toMatch(/^\*\*Queries it cannot read, or can read now\*\*\n\n- could not read: `t, queries\[0\] {2}\(sync-config\.yaml:\d+\): /m);
     expect(out).toContain("**Could not compare**\n\n```\nb.yaml: cannot be read as a sync config: bad\n```");
     expect(out).toContain("**Notes**\n\n```\nno supabase/migrations in main\n```");
   });
@@ -366,7 +372,7 @@ describe("formatExposureDiffMarkdown", () => {
     const out = markdown([c], "<ref>");
     // Outside code, only the tool's own words: drop the code spans and blocks, and what is left
     // holds none of the hostile text.
-    const prose = out.replace(/^( *)(`{3,})[^\n]*\n[\s\S]*?^\1\2$/gm, "").replace(/(`+)[^`\n]*?(?:`(?!\1)[^`\n]*?)*\1/g, "");
+    const prose = out.replace(/^( *)(`{3,})[^\n]*\n[\s\S]*?^\1\2$/gm, "").replace(/(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)/g, "");
     for (const bit of ["<img", "@octocat", "](", "**b**", "<ref>", "### c", "### d", "<b>"]) expect(prose, bit).not.toContain(bit);
     // The SQL is in a fence longer than the backticks it holds, and on its own lines.
     expect(out).toMatch(/^ {4}````sql$/m);
@@ -395,6 +401,16 @@ describe("exposureDiffGithub", () => {
     expect(github([unknown])).toBe(`::warning file=powersync/sync-config.yaml,line=${unknown.lineOf(query)?.line},title=samesight exposure::lists: may send more, compared with main`);
   });
 
+  it("on the file, with no line, when it cannot place a query", () => {
+    const c = { ...diffed(streams({ s: [OWN_LISTS] }), streams({ s: ["SELECT id, name FROM lists"] })), lineOf: () => undefined };
+    expect(github([c])).toBe("::error file=sync-config.yaml,title=samesight exposure::lists: reaches more users, compared with main");
+  });
+
+  it("a stream name with a control or format character keeps it as a space", () => {
+    const c = diffed(streams({ s: [OWN_LISTS] }), streams({ s: [OWN_LISTS], "t\u0085x\u202e": ["SELECT * FROM lists UNION SELECT * FROM lists"] }));
+    expect(github([c])).toContain("::t x , queries[0] cannot be read");
+  });
+
   it("nothing for a change that reaches no more users", () => {
     expect(github([diffed(streams({ s: ["SELECT id, name FROM lists"] }), streams({ s: [OWN_LISTS] }))])).toBe("");
   });
@@ -406,7 +422,7 @@ describe("exposureDiffGithub", () => {
     // Its columns are no longer all known either, so lists may send more, at the query that sends it.
     expect(out[0]).toBe(`::warning file=sync-config.yaml,line=${c.lineOf(OWN_LISTS)?.line},title=samesight exposure::lists: may send more, compared with main`);
     expect(out[1]).toMatch(new RegExp(`^::warning file=sync-config.yaml,line=${c.lineOf(q)?.line},title=samesight exposure::t, queries\\[0\\] cannot be read \\(.+\\) and is new since main, so it may send anything$`));
-    expect(out[2]).toBe('::error title=samesight exposure::"b.yaml as main holds it": cannot be read as a sync config: bad');
+    expect(out[2]).toBe("::error title=samesight exposure::b.yaml as main holds it: cannot be read as a sync config: bad");
   });
 
   it("keeps a name with line breaks, %, commas and colons inside one command", () => {
