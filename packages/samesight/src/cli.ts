@@ -14,7 +14,7 @@ import { AGENTS, type Agent, agentInit } from "./agent/init.ts";
 import { doctor, type Finding } from "./doctor.ts";
 import { explainPolicy } from "./explain.ts";
 import { diffExposure } from "./exposure/diff.ts";
-import { type DiffedConfig, exposureDiffJson, formatExposureDiff } from "./exposure/diff-format.ts";
+import { type DiffedConfig, exposureDiffGithub, exposureDiffJson, formatExposureDiff, formatExposureDiffMarkdown } from "./exposure/diff-format.ts";
 import { exposureJson, formatExposure, type MappedConfig } from "./exposure/format.ts";
 import { type Commit, fileAt, GitError, migrationsAt, resolveCommit } from "./exposure/git.ts";
 import { type ExposureMap, exposureMap, type Schema } from "./exposure/map.ts";
@@ -81,10 +81,11 @@ Options:
   --allow <rule>[:<name>]
                     lint and agent init/hook: accept a rule's findings, all of them or those
                     about one stream, bucket, table or policy; repeatable
-  --format <text|json|sarif|github>
+  --format <text|json|sarif|github|markdown>
                     lint: text (default), one JSON object, one SARIF 2.1.0 log, or GitHub
                     Actions annotations, on stdout; notes on stderr; exposure: text
-                    (default) or one JSON object
+                    (default) or one JSON object, and with --against also markdown (for
+                    a job summary) or github (annotations)
   --agents <list>   agent init: claude, codex, cursor, comma-separated (default: all three)
   --print           agent init: say what it would write, and write nothing
   -v, --version     print the version
@@ -327,16 +328,27 @@ function lint(given: string[], migrationsDir: string | undefined, allow: string[
  * read. Text or JSON on stdout, notes on stderr. With `against`, what changed since that
  * commit: exit 1 when something reaches more users, or may.
  */
+const EXPOSURE_FORMATS = ["text", "json", "markdown", "github"];
+
 function exposure(given: string[], migrationsDir: string | undefined, format: string, against?: string): number {
-  if (format !== "text" && format !== "json") {
-    console.error(`samesight: --format must be text or json for exposure, not "${format}"`);
+  if (!EXPOSURE_FORMATS.includes(format)) {
+    console.error(`samesight: --format must be text or json for exposure, or markdown or github with --against, not "${format}"`);
     return 2;
   }
+  if (against === undefined && format !== "text" && format !== "json") {
+    console.error(`samesight: --format ${format} is for samesight exposure --against`);
+    return 2;
+  }
+  const notes: string[] = [];
+  const note = (text: string) => {
+    console.error(`note: ${text}`);
+    notes.push(text);
+  };
   const found = syncConfigs(given, "exposure", process.cwd());
   const read = migrationsIn(migrationsDir, process.cwd());
-  if (!read) console.error(`note: no ${MIGRATIONS_DIR} here, so the columns a SELECT * sends are not known, no column comment is read, and every table is taken to be keyed by id; pass --migrations <dir> to read them`);
+  if (!read) note(`no ${MIGRATIONS_DIR} here, so the columns a SELECT * sends are not known, no column comment is read, and every table is taken to be keyed by id; pass --migrations <dir> to read them`);
   const schema = read && ((table: string) => read.migrations.tables.get(table));
-  if (against !== undefined) return exposureAgainst(found, { given: migrationsDir, read }, schema, format, against);
+  if (against !== undefined) return exposureAgainst(found, { given: migrationsDir, read }, schema, format, against, note, notes);
   const mapped: MappedConfig[] = [];
   const unreadable: Unreadable[] = [];
   for (const file of found) {
@@ -369,6 +381,8 @@ function exposureAgainst(
   schema: Schema | undefined,
   format: string,
   ref: string,
+  note: (text: string) => void,
+  notes: string[],
 ): number {
   const cwd = process.cwd();
   let commit: Commit;
@@ -378,9 +392,9 @@ function exposureAgainst(
   try {
     commit = resolveCommit(ref, cwd);
     const was = migrationsAt(commit, dir);
-    if (was === "submodule") console.error(`note: ${named(dir)} is a submodule in ${named(ref)}, whose files another repository holds, so the columns a SELECT * sent there are not known`);
+    if (was === "submodule") note(`${named(dir)} is a submodule in ${named(ref)}, whose files another repository holds, so the columns a SELECT * sent there are not known`);
     // No migrations here and none named: the note above already says so for both sides.
-    else if (!was && (migrations.read || migrations.given)) console.error(`note: no ${named(dir)} in ${named(ref)}, so the columns a SELECT * sent there are not known`);
+    else if (!was && (migrations.read || migrations.given)) note(`no ${named(dir)} in ${named(ref)}, so the columns a SELECT * sent there are not known`);
     else if (was) {
       before = (table: string) => was.tables.get(table);
       commitMigrations = dir;
@@ -414,6 +428,7 @@ function exposureAgainst(
     let old: string | undefined;
     try {
       old = fileAt(commit, file);
+      // Said in the Markdown under the file's own heading, so only here.
       if (old === undefined) console.error(`note: ${named(file)} is not in ${named(ref)}, so all it sends counts as newly sent`);
       was = old === undefined ? { kind: after.kind, tables: [], unread: [] } : exposureMap(parseSyncConfig(old), before);
     } catch (e) {
@@ -429,6 +444,11 @@ function exposureAgainst(
   }
   if (format === "json") {
     console.log(JSON.stringify(exposureDiffJson(diffed, { ref, commit: commit.sha, files: found, migrations: migrations.read?.dir ?? null, commitMigrations, unreadable }), null, 2));
+  } else if (format === "markdown") {
+    console.log(formatExposureDiffMarkdown(diffed, ref, { notes, unreadable }));
+  } else if (format === "github") {
+    const out = exposureDiffGithub(diffed, ref, { notes, unreadable });
+    if (out) console.log(out);
   } else {
     if (diffed.length) console.log(formatExposureDiff(diffed, ref));
     if (unreadable.length) console.error(`${unreadable.length} of ${found.length} file(s) could not be read on one side or both, so nothing in them is compared.`);

@@ -214,7 +214,11 @@ describe("samesight exposure", () => {
       expect([missing.code, missing.stderr]).toEqual([2, "samesight: no migrations directory at nowhere; check the path given to --migrations\n"]);
     }
     const format = await cli(["exposure", "--format", "sarif"], project());
-    expect([format.code, format.stderr]).toEqual([2, 'samesight: --format must be text or json for exposure, not "sarif"\n']);
+    expect([format.code, format.stderr]).toEqual([2, 'samesight: --format must be text or json for exposure, or markdown or github with --against, not "sarif"\n']);
+    for (const only of ["markdown", "github"]) {
+      const out = await cli(["exposure", "--format", only], project());
+      expect([out.code, out.stdout, out.stderr]).toEqual([2, "", `samesight: --format ${only} is for samesight exposure --against\n`]);
+    }
     for (const [flag, value] of [
       ["--allow", "personal-columns"],
       ["--table", "members"],
@@ -265,6 +269,38 @@ describe("samesight exposure --against", () => {
     expect(wider.stdout).toContain("lists: reaches more users");
     expect(wider.stdout).toContain("  columns added     email [contact]: to every user");
     expect(wider.stdout).toContain("1 table reaches more users, or more columns, than in main: lists.");
+  });
+
+  it("writes Markdown for a job summary and annotations at the query, with the same exit codes", { timeout: 30_000 }, async () => {
+    const dir = repo(PROJECT);
+    const same = await run(["exposure", "--against", "main", "--format", "markdown"], dir);
+    expect([same.code, same.stderr]).toEqual([0, ""]);
+    expect(same.stdout).toContain("**No change in who receives which tables and columns since `main`.**");
+    const quiet = await run(["exposure", "--against", "main", "--format", "github"], dir);
+    expect([quiet.code, quiet.stdout, quiet.stderr]).toEqual([0, "", ""]);
+    put(dir, { "sync-config.yaml": config("SELECT id, name, email FROM lists") });
+    const md = await run(["exposure", "--against", "main", "--format", "markdown"], dir);
+    expect(md.code).toBe(1);
+    expect(md.stdout).toContain("**`lists`: reaches more users**");
+    expect(md.stdout).toContain("- columns added: `email [contact]: to every user`");
+    const gh = await run(["exposure", "--against", "main", "--format", "github"], dir);
+    expect([gh.code, gh.stdout]).toEqual([1, "::error file=sync-config.yaml,line=6,title=samesight exposure::lists: reaches more users, compared with main\n"]);
+  });
+
+  it("puts notes and files it could not compare in the Markdown too", { timeout: 30_000 }, async () => {
+    const dir = repo({ "supabase/migrations/1.sql": MIGRATION, "README.md": "x" });
+    put(dir, { "sync-config.yaml": config(OWN) });
+    const md = await run(["exposure", "--against", "main", "--format", "markdown"], dir);
+    expect(md.code).toBe(1);
+    expect(md.stdout).toContain("Not in `main`, so all it sends counts as newly sent.");
+    expect(md.stdout).not.toContain("**Notes**");
+    put(dir, { "sync-config.yaml": "streams: [" });
+    const bad = await run(["exposure", "--against", "main", "--format", "markdown"], dir);
+    expect(bad.code).toBe(2);
+    expect(bad.stdout).toContain("**Could not compare**\n\n```\nsync-config.yaml: cannot be read as a sync config:");
+    const gh = await run(["exposure", "--against", "main", "--format", "github"], dir);
+    expect(gh.code).toBe(2);
+    expect(gh.stdout).toMatch(/^::error title=samesight exposure::sync-config.yaml: cannot be read as a sync config: /);
   });
 
   it("exits 0 for a change that reaches no more users", { timeout: 30_000 }, async () => {
