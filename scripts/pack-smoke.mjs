@@ -360,7 +360,7 @@ step("node imports samesight/compiler and diffs two exposure maps", () => {
   ].join("\n");
   expectIn(run("node", ["--input-type=module", "-e", code], { cwd: cli }), "widened true wider", "compiler import");
 });
-step("samesight exposure --against reads an earlier git commit and exits 1 when a change reaches more users", () => {
+step("samesight exposure --against reads an earlier git commit and exits 1 when a change reaches more users, in text, Markdown and annotations", () => {
   // A repository inside the installed project, so npx finds samesight in the folder above it.
   const repo = join(cli, "against");
   mkdirSync(join(repo, "powersync"), { recursive: true });
@@ -381,9 +381,9 @@ step("samesight exposure --against reads an earlier git commit and exits 1 when 
   git("commit", "-q", "-m", "two");
   expectIn(run("npx", ["--no-install", "samesight", "exposure", "--against", "HEAD"], { cwd: repo, env }), "No change in who receives which tables and columns since HEAD.", "unchanged");
   // Exit 1, not 2: it compared, and found something that reaches more users.
-  const widened = () => {
+  const widened = (...format) => {
     try {
-      run("npx", ["--no-install", "samesight", "exposure", "--against", "HEAD~1"], { cwd: repo, env });
+      run("npx", ["--no-install", "samesight", "exposure", "--against", "HEAD~1", ...format], { cwd: repo, env });
     } catch (e) {
       if (e.status === 1) return `${e.stdout}`;
       throw e;
@@ -393,6 +393,8 @@ step("samesight exposure --against reads an earlier git commit and exits 1 when 
   expectIn(widened(), "columns added     phone [contact]: to only the row's owner (owner_id)", "a migration since HEAD~1");
   write("SELECT * FROM lists");
   expectIn(widened(), "lists: reaches more users", "widened");
+  expectIn(widened("--format", "markdown"), "**`lists`: reaches more users**", "the job summary");
+  expectIn(widened("--format", "github"), "::error file=powersync/sync-config.yaml,line=6,title=samesight exposure::lists: reaches more users, compared with HEAD~1", "annotations");
 });
 cpSync(join(FIELDBOOK, "samesight.policy.ts"), join(lib, "samesight.policy.ts"));
 cpSync(join(FIELDBOOK, "supabase/types.ts"), join(lib, "supabase/types.ts"));
