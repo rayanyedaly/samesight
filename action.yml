@@ -47,7 +47,7 @@ inputs:
     required: false
     default: samesight
   against:
-    description: "exposure: the commit to compare with, a branch, a tag or a commit id (default: the pull request's base, or the commit before a push)"
+    description: "exposure: the commit to compare with, a branch, a tag or a commit id (default on pull_request: the base the checked-out merge commit was made on; on push: the commit before it)"
     required: false
     default: ""
   args:
@@ -203,14 +203,15 @@ runs:
         EVENT_NAME: ${{ github.event_name }}
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
         BASE_REF: ${{ github.event.pull_request.base.ref }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         BEFORE: ${{ github.event.before }}
       run: |
         set -euo pipefail
         cd "$GITHUB_WORKSPACE"
         # Read whole first: grep -q stopping early could fail the pipe.
         help=$(samesight --help)
-        if ! grep -q -- --against <<< "$help"; then
-          echo "::error title=samesight::samesight $(samesight --version) has no exposure --against; set version to a release that has it"
+        if ! grep -q -- --against <<< "$help" || ! grep -q -- '--format <[^>]*markdown' <<< "$help"; then
+          echo "::error title=samesight::samesight $(samesight --version) has no exposure --against with --format markdown; set version to a release that has it"
           exit 1
         fi
         out=$(mktemp -d "$RUNNER_TEMP/samesight-exposure-XXXXXX")
@@ -223,19 +224,21 @@ runs:
         }
         if [ -z "$AGAINST" ]; then
           case "$EVENT_NAME" in
-            pull_request | pull_request_target)
-              # The base by its branch name when the branch still points there; else by its commit.
-              AGAINST="$BASE_SHA"
+            pull_request)
+              # Checked out as the pull request merged into its base (actions/checkout's default),
+              # the base is that merge's first parent, and the change is the pull request's own. Any
+              # other commit also undoes what the base gained since the branch left it.
+              read -r -a parents <<< "$(git cat-file -p HEAD | sed -n 's/^parent //p' | tr '\n' ' ')"
+              if [ "${#parents[@]}" -eq 2 ] && [ "${parents[1]}" = "$HEAD_SHA" ]; then
+                AGAINST="${parents[0]}"
+              else
+                AGAINST="$BASE_SHA"
+                echo "::warning title=samesight::the checked-out commit is not the pull request merged into its base, so what the base gained since the branch left it counts as undone; check out the default merge commit (actions/checkout with no ref), or set against"
+              fi
+              # Named by its branch when the branch still points there; else by its commit id.
               if [ -n "$BASE_REF" ]; then
                 have "refs/remotes/origin/$BASE_REF" || fetch "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
-                if [ "$(git rev-parse --verify --quiet "refs/remotes/origin/$BASE_REF^{commit}" || true)" = "$BASE_SHA" ]; then AGAINST="origin/$BASE_REF"; fi
-              fi
-              have "$BASE_SHA" || fetch "$BASE_SHA"
-              # Checked out as the merge with its base, the change is the pull request's own; any
-              # other commit also undoes what the base gained since the branch left it.
-              parents=$(git cat-file -p HEAD | sed -n 's/^parent //p')
-              if have "$BASE_SHA" && ! grep -qx "$BASE_SHA" <<< "$parents"; then
-                echo "::warning title=samesight::the checked-out commit is not the pull request merged into its base, so what the base gained since the branch left it counts as undone; check out the default merge commit (actions/checkout with no ref), or set against"
+                if [ "$(git rev-parse --verify --quiet "refs/remotes/origin/$BASE_REF^{commit}" || true)" = "$AGAINST" ]; then AGAINST="origin/$BASE_REF"; fi
               fi
               ;;
             push)
@@ -247,21 +250,30 @@ runs:
             exit 1
           fi
         fi
-        # A commit id or an origin/<branch> the shallow checkout does not hold is fetched; for
-        # another name, check out with fetch-depth: 0.
+        # A commit id or an origin/<branch> the checkout does not hold is fetched; for a tag, check
+        # out with fetch-depth: 0.
+        shown=${AGAINST//%/%25}
         if ! have "$AGAINST"; then
           if [[ "$AGAINST" =~ ^[0-9a-f]{40}$ ]]; then
             fetch "$AGAINST"
           elif [[ "$AGAINST" == origin/* ]] && git check-ref-format "refs/heads/${AGAINST#origin/}"; then
             fetch "+refs/heads/${AGAINST#origin/}:refs/remotes/$AGAINST"
-          elif [[ "$AGAINST" != -* ]] && git check-ref-format --branch "$AGAINST" > /dev/null 2>&1 && [ "$(git rev-parse --is-shallow-repository)" = true ]; then
-            echo "::warning title=samesight::this shallow checkout does not hold $AGAINST; set against to origin/$AGAINST, which the action fetches, or check out with fetch-depth: 0"
+          elif [[ "$AGAINST" != -* ]] && git check-ref-format --branch "$AGAINST" > /dev/null 2>&1; then
+            echo "::warning title=samesight::this checkout does not hold $shown; for a branch, set against to origin/<branch>, which the action fetches; for a tag, check out with fetch-depth: 0"
           fi
         fi
         if [ -s "$out/fetch.err" ] && ! have "$AGAINST"; then
-          echo "::warning title=samesight::could not fetch $AGAINST: $(tr '\r\n' '  ' < "$out/fetch.err" | sed 's/%/%25/g')"
+          echo "::warning title=samesight::could not fetch $shown: $(tr '\r\n' '  ' < "$out/fetch.err" | sed 's/%/%25/g')"
         fi
         read -r -d '' -a extra <<< "$ARGS" || true
+        for arg in "${extra[@]}"; do
+          case "$arg" in
+            --against | --against=* | --format | --format=*)
+              echo "::error title=samesight::args cannot hold ${arg%%=*} in exposure mode: the action sets the format, and against is an input of its own"
+              exit 1
+              ;;
+          esac
+        done
         migrations=()
         if [ -d "$PROJECT/supabase/migrations" ]; then migrations=(--migrations "$PROJECT/supabase/migrations"); fi
         cmd=(samesight exposure "$SYNC_CONFIG" "${migrations[@]}" "--against=$AGAINST" "${extra[@]}")
