@@ -258,6 +258,110 @@ jobs:
             sed 's/^/| /' "$ANNOTATIONS" >&2
             exit 1
           fi
+      # With no against: the pull request's base, or the commit before a push, fetched into
+      # this shallow checkout. Exit 1 is fine here (a change to the example may widen it).
+      - name: exposure on a tracked example, against the pull request's base or the commit before a push
+        id: exposure_base
+        if: github.event_name == 'pull_request' || github.event.before != '0000000000000000000000000000000000000000'
+        continue-on-error: true
+        uses: ./
+        with:
+          mode: exposure
+          version: installed
+          sync-config: scripts/docs/exposure-examples/org-members/sync-config.yaml
+          args: --migrations scripts/docs/exposure-examples/org-members/migrations
+      # The base it should have picked: on a pull request, the checked-out merge's first parent,
+      # by its branch while the branch still points there; on a push, the commit before it.
+      - name: it compared with the base
+        if: steps.exposure_base.outcome != 'skipped'
+        env:
+          EXIT_CODE: ${{ steps.exposure_base.outputs.exit-code }}
+          REPORT: ${{ steps.exposure_base.outputs.report-file }}
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          case "$EXIT_CODE" in
+            0 | 1) ;;
+            *) echo "exposure against the base ended with exit code '$EXIT_CODE'" >&2; exit 1 ;;
+          esac
+          base=$BEFORE
+          if [ "$EVENT" = pull_request ]; then
+            read -r -a parents <<< "$(git cat-file -p HEAD | sed -n '/^$/,$d; s/^parent //p' | tr '\n' ' ')"
+            base=$BASE_SHA
+            if [ "${#parents[@]}" -eq 2 ] && [ "${parents[1]}" = "$HEAD_SHA" ]; then base=${parents[0]}; fi
+            # The action fetches the base branch, to name the base by it.
+            if ! git rev-parse --verify --quiet "refs/remotes/origin/$BASE_REF" > /dev/null; then
+              echo "the action did not fetch the base branch into refs/remotes/origin/$BASE_REF" >&2
+              exit 1
+            fi
+            if [ "$(git rev-parse --verify --quiet "refs/remotes/origin/$BASE_REF^{commit}" || true)" = "$base" ]; then base="origin/$BASE_REF"; fi
+          fi
+          if ! grep -qxF "### Sync exposure compared with \`$base\`" "$REPORT"; then
+            echo "the report at '$REPORT' does not say it compared with $base:" >&2
+            sed 's/^/| /' "$REPORT" >&2
+            exit 1
+          fi
+      # A copy of the published config committed here as the base, then the planted leak over it.
+      - name: commit a copy of the demo to compare with
+        working-directory: examples/audit-todolist/upstream
+        run: |
+          cp sync-config.yaml exposure.yaml
+          git add -f exposure.yaml supabase/migrations
+          git -c user.name=ci -c user.email=ci@localhost -c commit.gpgsign=false commit -q -m "the demo as published"
+      - name: exposure with no change
+        id: exposure_same
+        uses: ./
+        with:
+          mode: exposure
+          version: installed
+          sync-config: examples/audit-todolist/upstream/exposure.yaml
+          project: examples/audit-todolist/upstream
+          against: HEAD
+      - name: plant the leak in the copy
+        run: cp examples/audit-todolist/upstream/sync-config.planted.yaml examples/audit-todolist/upstream/exposure.yaml
+      - name: exposure on the planted copy
+        id: exposure_widened
+        continue-on-error: true
+        uses: ./
+        with:
+          mode: exposure
+          version: installed
+          sync-config: examples/audit-todolist/upstream/exposure.yaml
+          project: examples/audit-todolist/upstream
+          against: HEAD
+      - name: no change passed, and the planted copy failed with its annotation, summary and JSON
+        env:
+          SAME_CODE: ${{ steps.exposure_same.outputs.exit-code }}
+          SAME_REPORT: ${{ steps.exposure_same.outputs.report-file }}
+          OUTCOME: ${{ steps.exposure_widened.outcome }}
+          EXIT_CODE: ${{ steps.exposure_widened.outputs.exit-code }}
+          ANNOTATIONS: ${{ steps.exposure_widened.outputs.annotations-file }}
+          REPORT: ${{ steps.exposure_widened.outputs.report-file }}
+          JSON: ${{ steps.exposure_widened.outputs.json-file }}
+        run: |
+          if [ "$SAME_CODE" != 0 ] || ! grep -qx "No change." "$SAME_REPORT"; then
+            echo "with no change, exposure ended with exit code '$SAME_CODE' and a report without 'No change.'" >&2
+            exit 1
+          fi
+          if [ "$OUTCOME" != failure ] || [ "$EXIT_CODE" != 1 ]; then
+            echo "the planted exposure ended $OUTCOME with exit code '$EXIT_CODE', not failure with 1" >&2
+            exit 1
+          fi
+          file=examples/audit-todolist/upstream/exposure.yaml
+          line=$(grep -n '^ *- SELECT \* FROM lists$' "$file" | cut -d: -f1)
+          if ! grep -qxF "::error file=$file,line=$line,title=samesight exposure::lists: reaches more users, compared with HEAD" "$ANNOTATIONS"; then
+            echo "no annotation at line $line in $ANNOTATIONS:" >&2
+            sed 's/^/| /' "$ANNOTATIONS" >&2
+            exit 1
+          fi
+          if ! grep -qxF '**`lists`: reaches more users**' "$REPORT"; then
+            echo "the report at '$REPORT' does not say lists reaches more users" >&2
+            exit 1
+          fi
+          node -e 'const doc = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); if (!doc.widened) { console.error("widened is not true in", process.argv[1]); process.exit(1); }' "$JSON"
       # The action starts Supabase, audits and stops it (removing its data).
       - name: audit on the demo as published
         timeout-minutes: 15

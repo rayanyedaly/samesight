@@ -4,7 +4,7 @@ import { lineFinder } from "../lint/lint.ts";
 import { applyMigrations } from "../lint/migrations.ts";
 import { parseSyncConfig } from "../sync/config.ts";
 import { diffExposure } from "./diff.ts";
-import { type DiffedConfig, exposureDiffJson, formatExposureDiff } from "./diff-format.ts";
+import { type DiffedConfig, type DiffRun, exposureDiffGithub, exposureDiffJson, formatExposureDiff, formatExposureDiffMarkdown } from "./diff-format.ts";
 import { MATCHED_BY } from "./format.ts";
 import { exposureMap, type Schema } from "./map.ts";
 
@@ -294,5 +294,151 @@ describe("exposureDiffJson", () => {
     const doc = exposureDiffJson([diffed(yaml, yaml)], { ref: "main", commit: "b".repeat(40), files: ["x"], migrations: null, commitMigrations: null, unreadable: [] });
     expect(doc.widened).toBe(false);
     expect(doc.changed).toBe(false);
+  });
+});
+
+const NO_RUN: DiffRun = { notes: [], unreadable: [] };
+const markdown = (configs: DiffedConfig[], ref = "main", run = NO_RUN) => formatExposureDiffMarkdown(configs, ref, run);
+const github = (configs: DiffedConfig[], ref = "main", run = NO_RUN) => exposureDiffGithub(configs, ref, run);
+
+describe("formatExposureDiffMarkdown", () => {
+  it("the planted to-do leak: the summary first, the table that widened, its SQL in code blocks", () => {
+    const out = markdown([diffed(corpus("real/powersync-js-todolist.yaml"), corpus("planted/missing-owner-filter.yaml"), TODO_SCHEMA)], "origin/main");
+    expect(out).toBe(
+      [
+        "### Sync exposure compared with `origin/main`",
+        "**1 table reaches more users, or more columns, than in `origin/main`: `todos`.**",
+        "#### `sync-config.yaml`",
+        [
+          "**`todos`: reaches more users**",
+          "",
+          "- was to: `only the owner of its lists row (lists.owner_id)`",
+          "- now to: `every user`",
+          "- columns wider: `id, description, created_by, list_id`",
+          "- query edited: `user_data, queries[1]  (sync-config.yaml:14)`",
+          "  - `was`",
+          "    ```sql",
+          "    SELECT todos.* FROM todos INNER JOIN lists ON todos.list_id = lists.id WHERE lists.owner_id = auth.user_id()",
+          "    ```",
+          "  - `now`",
+          "    ```sql",
+          "    SELECT todos.* FROM todos INNER JOIN lists ON todos.list_id = lists.id",
+          "    ```",
+          "  - `was to only the owner of its lists row (lists.owner_id); now to every user`",
+        ].join("\n"),
+        MATCHED_BY,
+      ].join("\n\n"),
+    );
+  });
+
+  it("a table no query it can read sends, which one it cannot read may, is not just 'no longer sent'", () => {
+    const c = diffed(streams({ n: [OWN_NOTES] }), streams({ n: ["SELECT * FROM notes UNION SELECT * FROM notes"] }));
+    const md = markdown([c]);
+    expect(md).toContain("**`notes`: no longer sent by a query it can read; one it cannot read may send it**");
+    // Shown, not folded: it may reach more users.
+    expect(md).not.toContain("<details>");
+    expect(github([c])).toContain("::warning file=sync-config.yaml,title=samesight exposure::notes: no longer sent by a query it can read; one it cannot read may send it, compared with main");
+    expect(text([c])).toContain("notes: no longer sent by a query it can read; one it cannot read may send it");
+  });
+
+  it("says when nothing changed, file by file", () => {
+    const yaml = streams({ s: [OWN_LISTS] });
+    expect(markdown([diffed(yaml, yaml)])).toBe(
+      ["### Sync exposure compared with `main`", "**No change in who receives which tables and columns since `main`.**", "#### `sync-config.yaml`", "No change.", MATCHED_BY].join("\n\n"),
+    );
+  });
+
+  it("shows what reaches more users, and folds the other changes away", () => {
+    const c = diffed(streams({ s: [OWN_LISTS], n: ["SELECT id, body FROM notes"] }), streams({ s: ["SELECT id, name FROM lists"], n: [OWN_NOTES] }));
+    const out = markdown([c]);
+    expect(out).toContain("**`lists`: reaches more users**");
+    expect(out).toContain("<details><summary>1 other changed table</summary>\n\n**`notes`: reaches fewer users**");
+    expect(out.indexOf("`lists`: reaches")).toBeLessThan(out.indexOf("<details>"));
+    const narrower = markdown([diffed(streams({ n: ["SELECT id, body FROM notes"] }), streams({ n: [OWN_NOTES] }))]);
+    expect(narrower).toContain("<details><summary>1 changed table</summary>");
+  });
+
+  it("lists new queries it cannot read, sync rules become streams, a file not in the commit, notes and files it could not compare", () => {
+    const rules = "bucket_definitions:\n  b:\n    parameters: SELECT request.user_id() AS user_id\n    data:\n      - SELECT id, name FROM lists WHERE owner_id = bucket.user_id\n";
+    const c = { ...diffed(rules, streams({ s: [OWN_LISTS], t: ["SELECT * FROM lists UNION SELECT * FROM lists"] })), inCommit: false };
+    const out = markdown([c], "main", { notes: ["no supabase/migrations in main"], unreadable: [{ file: "b.yaml", error: "cannot be read as a sync config: bad" }] });
+    expect(out).toContain("Not in `main`, so all it sends counts as newly sent.");
+    expect(out).toContain("Was sync rules, now sync streams.");
+    expect(out).toMatch(/^\*\*Queries it cannot read, or can read now\*\*\n\n- could not read: `t, queries\[0\] {2}\(sync-config\.yaml:\d+\): /m);
+    expect(out).toContain("**Could not compare**\n\n```\nb.yaml: cannot be read as a sync config: bad\n```");
+    expect(out).toContain("**Notes**\n\n```\nno supabase/migrations in main\n```");
+    const again = markdown([diffed(streams({ s: [OWN_LISTS], t: ["SELECT * FROM lists UNION SELECT * FROM lists"] }), streams({ s: [OWN_LISTS] }))]);
+    expect(again).toContain("**Queries it cannot read, or can read now**\n\n- read now, could not before: `t, queries[0]`");
+  });
+
+  it("keeps every name and SQL from the files in code, so none adds a heading, link, mention, tag or line", () => {
+    const hostile = 'x` <img src=x onerror=alert(1)> @octocat [a](https://example.com) **b**\n### c';
+    const yaml = (q: string) => `config:\n  edition: 3\nstreams:\n  ${JSON.stringify(hostile)}:\n    auto_subscribe: true\n    query: ${JSON.stringify(q)}\n`;
+    const c = { ...diffed(yaml(OWN_LISTS), yaml("SELECT id, name AS \"```\" FROM lists -- @octocat <b>\u2028### d"), SCHEMA, "a`<i>b@c.yaml"), inCommit: false };
+    const out = markdown([c], "<ref>");
+    expect(out).toContain('Not in `"<ref>"`, so all it sends counts as newly sent.');
+    // Quoted as the text output quotes it, so what it holds shows.
+    expect(out).toContain('#### ``"a`<i>b@c.yaml"``');
+    // Outside code, only the tool's own words: drop the code spans and blocks, and what is left
+    // holds none of the hostile text.
+    const prose = out.replace(/^( *)(`{3,})[^\n]*\n[\s\S]*?^\1\2$/gm, "").replace(/(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)/g, "");
+    for (const bit of ["<img", "@octocat", "](", "**b**", "<ref>", "### c", "### d", "<b>", "<i>"]) expect(prose, bit).not.toContain(bit);
+    // The SQL is in a fence longer than the backticks it holds, and on its own lines.
+    expect(out).toMatch(/^ {4}````sql$/m);
+    expect(out).toContain('AS "```" FROM lists -- @octocat <b> ### d');
+    expect(out).toContain('**`lists`: reaches more users**');
+  });
+});
+
+describe("exposureDiffGithub", () => {
+  it("an error at each query added or edited for a table that surely reaches more users", () => {
+    const c = diffed(streams({ s: [OWN_LISTS] }), streams({ s: ["SELECT id, name FROM lists"], t: ["SELECT id FROM lists"] }));
+    const lines = github([c], "origin/main").split("\n");
+    const at = (q: string) => c.lineOf(q)?.line;
+    expect(lines).toEqual([
+      `::error file=sync-config.yaml,line=${at("SELECT id, name FROM lists")},title=samesight exposure::lists: reaches more users, compared with origin/main`,
+      `::error file=sync-config.yaml,line=${at("SELECT id FROM lists")},title=samesight exposure::lists: reaches more users, compared with origin/main`,
+    ]);
+  });
+
+  it("a warning where it may, at every query that sends the table when no query changed", () => {
+    const query = "SELECT * FROM lists WHERE owner_id = auth.user_id()";
+    const yaml = streams({ s: [query] });
+    const c = diffed(yaml, yaml, SCHEMA, "powersync/sync-config.yaml", schemaOf(APP, "create table lists2 (id uuid primary key);"));
+    expect(github([c])).toBe("");
+    const unknown = diffed(yaml, yaml, SCHEMA, "./powersync/sync-config.yaml", (table) => (table === "lists" ? undefined : SCHEMA(table)));
+    expect(github([unknown])).toBe(`::warning file=powersync/sync-config.yaml,line=${unknown.lineOf(query)?.line},title=samesight exposure::lists: may send more, compared with main`);
+  });
+
+  it("on the file, with no line, when it cannot place a query", () => {
+    const c = { ...diffed(streams({ s: [OWN_LISTS] }), streams({ s: ["SELECT id, name FROM lists"] })), lineOf: () => undefined };
+    expect(github([c])).toBe("::error file=sync-config.yaml,title=samesight exposure::lists: reaches more users, compared with main");
+  });
+
+  it("a stream name with a control or format character keeps it as a space", () => {
+    const c = diffed(streams({ s: [OWN_LISTS] }), streams({ s: [OWN_LISTS], "t\u0085x\u202e": ["SELECT * FROM lists UNION SELECT * FROM lists"] }));
+    expect(github([c])).toContain("::t x , queries[0] cannot be read");
+  });
+
+  it("nothing for a change that reaches no more users", () => {
+    expect(github([diffed(streams({ s: ["SELECT id, name FROM lists"] }), streams({ s: [OWN_LISTS] }))])).toBe("");
+  });
+
+  it("a warning at a new query it cannot read, and an error for a file it could not compare", () => {
+    const q = "SELECT * FROM lists UNION SELECT * FROM lists";
+    const c = diffed(streams({ s: [OWN_LISTS] }), streams({ s: [OWN_LISTS], t: [q] }));
+    const out = github([c], "main", { notes: [], unreadable: [{ file: "b.yaml as main holds it", error: "cannot be read as a sync config: bad" }] }).split("\n");
+    // Its columns are no longer all known either, so lists may send more, at the query that sends it.
+    expect(out[0]).toBe(`::warning file=sync-config.yaml,line=${c.lineOf(OWN_LISTS)?.line},title=samesight exposure::lists: may send more, compared with main`);
+    expect(out[1]).toMatch(new RegExp(`^::warning file=sync-config.yaml,line=${c.lineOf(q)?.line},title=samesight exposure::t, queries\\[0\\] cannot be read \\(.+\\) and is new since main, so it may send anything$`));
+    expect(out[2]).toBe("::error title=samesight exposure::b.yaml as main holds it: cannot be read as a sync config: bad");
+  });
+
+  it("keeps a name with line breaks, %, commas and colons inside one command", () => {
+    const yaml = (table: string) => streams({ s: [`SELECT id FROM ${table}`] });
+    const c = diffed(yaml("lists WHERE owner_id = auth.user_id()"), yaml("lists"), SCHEMA, "a,b:c%\n::error::x.yaml");
+    const out = github([c], "a%0A::warning::b");
+    expect(out.split("\n")).toHaveLength(1);
+    expect(out).toMatch(/^::error file=a%2Cb%3Ac%25%0A%3A%3Aerror%3A%3Ax\.yaml,line=\d+,title=samesight exposure::lists: reaches more users, compared with "a%250A::warning::b"$/);
   });
 });

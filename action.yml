@@ -5,10 +5,14 @@
 # upload-sarif is true), and the step fails on an error-level finding.
 # mode: audit starts the project's local Supabase stack (Docker), runs `samesight-verify
 # audit` against it, adds the Markdown report to the job summary, and stops the stack.
+# mode: exposure runs `samesight exposure --against` on a sync config: what the change does to
+# who receives which tables and columns, compared with the pull request's base (or the commit
+# before a push), in the job summary, with annotations where a table reaches more users, and
+# the step fails when one does (or may).
 #
 # Setup and examples: docs/ci.md
 name: samesight
-description: Lint a PowerSync sync config against Supabase RLS, or audit them against a local stack
+description: Lint a PowerSync sync config against Supabase RLS, audit them against a local stack, or show what a change does to who receives what
 author: Rayan Yedaly
 branding:
   icon: shield
@@ -16,7 +20,7 @@ branding:
 
 inputs:
   mode:
-    description: "lint or audit"
+    description: "lint, audit or exposure"
     required: true
   sync-config:
     description: "The sync config file, relative to the workspace root"
@@ -27,7 +31,7 @@ inputs:
     required: false
     default: "."
   version:
-    description: "The npm version of samesight (lint) or @samesight/verify (audit) to install (default: the version in this action's packages/samesight/package.json), or installed to use the command already on the PATH"
+    description: "The npm version of samesight (lint, exposure) or @samesight/verify (audit) to install (default: the version in this action's packages/samesight/package.json), or installed to use the command already on the PATH"
     required: false
     default: ""
   node-version:
@@ -42,8 +46,12 @@ inputs:
     description: "lint: the code scanning category for the upload"
     required: false
     default: samesight
+  against:
+    description: "exposure: the commit to compare with, any ref the checkout holds; the action fetches a full commit id or origin/<branch> it lacks (default on pull_request: the base the checked-out merge commit was made on; on push: the commit before it)"
+    required: false
+    default: ""
   args:
-    description: "Extra flags for samesight lint or samesight-verify audit, split on whitespace and newlines (no quoting)"
+    description: "Extra flags for samesight lint, samesight-verify audit or samesight exposure, split on whitespace and newlines (no quoting)"
     required: false
     default: ""
   supabase-version:
@@ -57,17 +65,20 @@ inputs:
 
 outputs:
   exit-code:
-    description: "The exit code of samesight lint (text) or samesight-verify audit: 0 pass, 1 findings, 2 could not run (another code when the CLI did not start)"
-    value: ${{ format('{0}{1}', steps.lint.outputs.exit-code, steps.audit.outputs.exit-code) }}
+    description: "The exit code of samesight lint (text), samesight-verify audit or samesight exposure: 0 pass, 1 findings (exposure: something reaches more users, or may), 2 could not run (another code when the CLI did not start)"
+    value: ${{ format('{0}{1}{2}', steps.lint.outputs.exit-code, steps.audit.outputs.exit-code, steps.exposure.outputs.exit-code) }}
   sarif-file:
     description: "lint: the path of the SARIF file"
     value: ${{ steps.lint.outputs.sarif-file }}
   annotations-file:
-    description: "lint: the path of a file holding the annotations the run printed"
-    value: ${{ steps.lint.outputs.annotations-file }}
+    description: "lint, exposure: the path of a file holding the annotations the run printed"
+    value: ${{ steps.lint.outputs.annotations-file || steps.exposure.outputs.annotations-file }}
   report-file:
-    description: "audit: the path of the Markdown report"
-    value: ${{ steps.audit.outputs.report-file }}
+    description: "audit, exposure: the path of the Markdown report"
+    value: ${{ steps.audit.outputs.report-file || steps.exposure.outputs.report-file }}
+  json-file:
+    description: "exposure: the path of the JSON report (samesight exposure --against --format json)"
+    value: ${{ steps.exposure.outputs.json-file }}
 
 runs:
   using: composite
@@ -77,16 +88,23 @@ runs:
       env:
         MODE: ${{ inputs.mode }}
         UPLOAD_SARIF: ${{ inputs.upload-sarif }}
+        AGAINST: ${{ inputs.against }}
       run: |
         set -euo pipefail
         case "$MODE" in
-          lint | audit) ;;
-          *) echo "::error title=samesight::mode must be lint or audit"; exit 1 ;;
+          lint | audit | exposure) ;;
+          *) echo "::error title=samesight::mode must be lint, audit or exposure"; exit 1 ;;
         esac
         case "$UPLOAD_SARIF" in
           true | false) ;;
           *) echo "::error title=samesight::upload-sarif must be true or false"; exit 1 ;;
         esac
+        if [ -n "$AGAINST" ] && [ "$MODE" != exposure ]; then
+          echo "::error title=samesight::against is for mode: exposure"; exit 1
+        fi
+        if [ "$UPLOAD_SARIF" = true ] && [ "$MODE" = exposure ]; then
+          echo "::error title=samesight::upload-sarif is for mode: lint"; exit 1
+        fi
 
     - if: inputs.version != 'installed'
       uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -109,10 +127,10 @@ runs:
         fi
         pkgs=()
         if [ "$VERSION" != installed ]; then
-          if [ "$MODE" = lint ]; then pkgs+=("samesight@$VERSION"); else pkgs+=("@samesight/verify@$VERSION"); fi
+          if [ "$MODE" != audit ]; then pkgs+=("samesight@$VERSION"); else pkgs+=("@samesight/verify@$VERSION"); fi
         else
           bin=samesight
-          [ "$MODE" = lint ] || bin=samesight-verify
+          [ "$MODE" != audit ] || bin=samesight-verify
           command -v "$bin" > /dev/null || { echo "::error title=samesight::version: installed, but $bin is not on the PATH"; exit 1; }
         fi
         if [ "$MODE" = audit ] && { [ "$VERSION" != installed ] || ! command -v supabase > /dev/null; }; then
@@ -127,7 +145,7 @@ runs:
           echo "$prefix/node_modules/.bin" >> "$GITHUB_PATH"
           if [ "$VERSION" != installed ]; then
             bin=samesight
-            [ "$MODE" = lint ] || bin=samesight-verify
+            [ "$MODE" != audit ] || bin=samesight-verify
             [ -x "$prefix/node_modules/.bin/$bin" ] || { echo "::error title=samesight::the version installed from npm has no $bin command (not a samesight release); set version to a published release"; exit 1; }
           fi
         fi
@@ -172,6 +190,120 @@ runs:
       with:
         sarif_file: ${{ steps.lint.outputs.sarif-file }}
         category: ${{ inputs.sarif-category }}
+
+    - name: samesight exposure
+      id: exposure
+      if: inputs.mode == 'exposure'
+      shell: bash
+      env:
+        SYNC_CONFIG: ${{ inputs.sync-config }}
+        PROJECT: ${{ inputs.project }}
+        ARGS: ${{ inputs.args }}
+        AGAINST: ${{ inputs.against }}
+        EVENT_NAME: ${{ github.event_name }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        BASE_REF: ${{ github.event.pull_request.base.ref }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        BEFORE: ${{ github.event.before }}
+      run: |
+        set -euo pipefail
+        cd "$GITHUB_WORKSPACE"
+        # Read whole first: grep -q stopping early could fail the pipe.
+        help=$(samesight --help)
+        if ! grep -q -- --against <<< "$help" || ! grep -q -- '--format <[^>]*markdown' <<< "$help"; then
+          echo "::error title=samesight::samesight $(samesight --version) has no exposure --against with --format markdown; set version to a release that has it"
+          exit 1
+        fi
+        out=$(mktemp -d "$RUNNER_TEMP/samesight-exposure-XXXXXX")
+        have() { git cat-file -e "$1^{commit}" 2> /dev/null; }
+        # Only what is missing is fetched, and as shallow as the checkout is.
+        fetch() {
+          depth=()
+          [ "$(git rev-parse --is-shallow-repository)" = true ] && depth=(--depth=1)
+          git fetch --no-tags --quiet "${depth[@]}" origin "$1" 2>> "$out/fetch.err" || true
+        }
+        if [ -z "$AGAINST" ]; then
+          case "$EVENT_NAME" in
+            pull_request)
+              # Checked out as the pull request merged into its base (actions/checkout's default),
+              # the base is that merge's first parent, and the change is the pull request's own. Any
+              # other commit also undoes what the base gained since the branch left it.
+              read -r -a parents <<< "$(git cat-file -p HEAD | sed -n '/^$/,$d; s/^parent //p' | tr '\n' ' ')"
+              if [ "${#parents[@]}" -eq 2 ] && [ "${parents[1]}" = "$HEAD_SHA" ]; then
+                AGAINST="${parents[0]}"
+              else
+                AGAINST="$BASE_SHA"
+                echo "::warning title=samesight::the checked-out commit is not the pull request merged into its base, so what the base gained since the branch left it counts as undone; check out the default merge commit (actions/checkout with no ref), or set against"
+              fi
+              # Named by its branch when the branch still points there; else by its commit id.
+              if [ -n "$BASE_REF" ]; then
+                have "refs/remotes/origin/$BASE_REF" || fetch "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+                if [ "$(git rev-parse --verify --quiet "refs/remotes/origin/$BASE_REF^{commit}" || true)" = "$AGAINST" ]; then AGAINST="origin/$BASE_REF"; fi
+              fi
+              ;;
+            push)
+              if [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then AGAINST="$BEFORE"; fi
+              ;;
+          esac
+          if [ -z "$AGAINST" ]; then
+            if [ "$EVENT_NAME" = push ]; then
+              echo "::error title=samesight::a push that creates a branch names no commit before it; set against"
+            else
+              echo "::error title=samesight::exposure has no default commit to compare with on a $EVENT_NAME event (on a pull request, run it on pull_request); set against"
+            fi
+            exit 1
+          fi
+        fi
+        # A commit id or an origin/<branch> the checkout does not hold is fetched; for a tag, check
+        # out with fetch-depth: 0.
+        shown=${AGAINST//%/%25}
+        if ! have "$AGAINST"; then
+          if [[ "$AGAINST" =~ ^[0-9a-f]{40}$ ]]; then
+            fetch "$AGAINST"
+          elif [[ "$AGAINST" == origin/* ]] && git check-ref-format "refs/heads/${AGAINST#origin/}"; then
+            fetch "+refs/heads/${AGAINST#origin/}:refs/remotes/$AGAINST"
+          elif [[ "$AGAINST" != -* ]] && git check-ref-format --branch "$AGAINST" > /dev/null 2>&1; then
+            echo "::warning title=samesight::this checkout does not hold $shown; for a branch, set against to origin/<branch>, which the action fetches; for a tag, check out with fetch-depth: 0"
+          fi
+        fi
+        if [ -s "$out/fetch.err" ] && ! have "$AGAINST"; then
+          echo "::warning title=samesight::could not fetch $shown: $(tr '\r\n' '  ' < "$out/fetch.err" | sed 's/%/%25/g')"
+        fi
+        read -r -d '' -a extra <<< "$ARGS" || true
+        for arg in "${extra[@]}"; do
+          case "$arg" in
+            -- | --against | --against=* | --format | --format=* | -h | --help | -v | --version)
+              echo "::error title=samesight::args cannot hold ${arg%%=*} in exposure mode: the action adds flags of its own after args and sets the format, against is an input of its own, and help or the version would compare nothing"
+              exit 1
+              ;;
+          esac
+        done
+        migrations=()
+        if [ -d "$PROJECT/supabase/migrations" ]; then migrations=(--migrations "$PROJECT/supabase/migrations"); fi
+        cmd=(samesight exposure "$SYNC_CONFIG" "${migrations[@]}" "--against=$AGAINST" "${extra[@]}")
+        # Annotations on the pull request (escaped by samesight); the text run below decides the result.
+        "${cmd[@]}" --format github 2> /dev/null | tee "$out/annotations.txt" || true
+        echo "annotations-file=$out/annotations.txt" >> "$GITHUB_OUTPUT"
+        "${cmd[@]}" --format json > "$out/exposure.json" 2> /dev/null || true
+        if [ -s "$out/exposure.json" ]; then echo "json-file=$out/exposure.json" >> "$GITHUB_OUTPUT"; fi
+        report="$out/exposure.md"
+        "${cmd[@]}" --format markdown > "$report" 2> /dev/null || true
+        if [ -s "$report" ]; then
+          echo "report-file=$report" >> "$GITHUB_OUTPUT"
+          # A job summary takes 1 MiB per step.
+          if [ "$(wc -c < "$report")" -le 1000000 ]; then
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          else
+            { head -n 3 "$report"; echo; echo "The rest is too long for a job summary: it is in the file the action's report-file output names."; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+        fi
+        code=0
+        # Text the sync config controls could read as a workflow command: the runner ignores them meanwhile.
+        token=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+        echo "::stop-commands::$token"
+        "${cmd[@]}" || code=$?
+        echo "::$token::"
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
 
     - name: Start Supabase
       id: start
@@ -255,11 +387,16 @@ runs:
       shell: bash
       env:
         MODE: ${{ inputs.mode }}
-        CODE: ${{ format('{0}{1}', steps.lint.outputs.exit-code, steps.audit.outputs.exit-code) }}
+        CODE: ${{ format('{0}{1}{2}', steps.lint.outputs.exit-code, steps.audit.outputs.exit-code, steps.exposure.outputs.exit-code) }}
       run: |
         set -euo pipefail
         case "$CODE" in
           0) ;;
-          1) echo "::error title=samesight::samesight $MODE found problems (exit 1); see the log above"; exit 1 ;;
+          1) if [ "$MODE" = exposure ]; then
+               echo "::error title=samesight::a change reaches more users than before, or may (exit 1); see the job summary"
+             else
+               echo "::error title=samesight::samesight $MODE found problems (exit 1); see the log above"
+             fi
+             exit 1 ;;
           *) echo "::error title=samesight::samesight $MODE could not run (exit ${CODE:-none}); see the log above"; exit 1 ;;
         esac

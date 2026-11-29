@@ -18,7 +18,8 @@ export function escapeProperty(s: string): string {
   return escapeData(s).replace(/:/g, "%3A").replace(/,/g, "%2C");
 }
 
-function command(name: string, properties: Record<string, string | number | undefined>, message: string): string {
+/** One workflow command: its properties and message escaped, so it stays one command on one line. */
+export function command(name: string, properties: Record<string, string | number | undefined>, message: string): string {
   const props = Object.entries(properties)
     .filter(([, v]) => v !== undefined)
     .map(([k, v]) => `${k}=${escapeProperty(String(v))}`)

@@ -18,7 +18,7 @@ npx samesight audit --project . --sync-config sync-config.yaml
 
 ![samesight audit on the to-do list demo with a leak planted: it fails, names the stream query that sent another user's list, the RLS policy that refused it, and the filter to add](https://raw.githubusercontent.com/rayanyedaly/samesight/main/docs/assets/audit-demo-light.svg)
 
-[How sync configs leak](https://rayanyedaly.github.io/samesight/how-sync-configs-leak) walks through the patterns, and [CI and the GitHub Action](https://rayanyedaly.github.io/samesight/ci) runs both on pull requests.
+[How sync configs leak](https://rayanyedaly.github.io/samesight/how-sync-configs-leak) walks through the patterns, and [CI and the GitHub Action](https://rayanyedaly.github.io/samesight/ci) runs lint, audit and the exposure comparison on pull requests.
 
 When a coding agent edits the sync config or the migrations, `npx samesight agent init` installs a hook that runs lint after each of its edits and hands it what it found (for Claude Code, and Codex and Cursor as the page says), and a skill that teaches it each rule's fix. See [coding agents](https://rayanyedaly.github.io/samesight/agents).
 
