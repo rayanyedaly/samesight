@@ -279,6 +279,8 @@ jobs:
           REPORT: ${{ steps.exposure_base.outputs.report-file }}
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BEFORE: ${{ github.event.before }}
         run: |
           case "$EXIT_CODE" in
@@ -287,7 +289,14 @@ jobs:
           esac
           base=$BEFORE
           if [ "$EVENT" = pull_request ]; then
-            base=$(git cat-file -p HEAD | sed -n '/^$/,$d; s/^parent //p' | head -n 1)
+            read -r -a parents <<< "$(git cat-file -p HEAD | sed -n '/^$/,$d; s/^parent //p' | tr '\n' ' ')"
+            base=$BASE_SHA
+            if [ "${#parents[@]}" -eq 2 ] && [ "${parents[1]}" = "$HEAD_SHA" ]; then base=${parents[0]}; fi
+            # The action fetches the base branch, to name the base by it.
+            if ! git rev-parse --verify --quiet "refs/remotes/origin/$BASE_REF" > /dev/null; then
+              echo "the action did not fetch the base branch into refs/remotes/origin/$BASE_REF" >&2
+              exit 1
+            fi
             if [ "$(git rev-parse --verify --quiet "refs/remotes/origin/$BASE_REF^{commit}" || true)" = "$base" ]; then base="origin/$BASE_REF"; fi
           fi
           if ! grep -qxF "### Sync exposure compared with \`$base\`" "$REPORT"; then
