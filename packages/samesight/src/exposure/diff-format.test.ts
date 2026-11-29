@@ -333,7 +333,11 @@ describe("formatExposureDiffMarkdown", () => {
 
   it("a table no query it can read sends, which one it cannot read may, is not just 'no longer sent'", () => {
     const c = diffed(streams({ n: [OWN_NOTES] }), streams({ n: ["SELECT * FROM notes UNION SELECT * FROM notes"] }));
-    expect(markdown([c])).toContain("**`notes`: no longer sent by a query it can read; one it cannot read may send it**");
+    const md = markdown([c]);
+    expect(md).toContain("**`notes`: no longer sent by a query it can read; one it cannot read may send it**");
+    // Shown, not folded: it may reach more users.
+    expect(md).not.toContain("<details>");
+    expect(github([c])).toContain("::warning file=sync-config.yaml,title=samesight exposure::notes: no longer sent by a query it can read; one it cannot read may send it, compared with main");
     expect(text([c])).toContain("notes: no longer sent by a query it can read; one it cannot read may send it");
   });
 
@@ -363,17 +367,20 @@ describe("formatExposureDiffMarkdown", () => {
     expect(out).toMatch(/^\*\*Queries it cannot read, or can read now\*\*\n\n- could not read: `t, queries\[0\] {2}\(sync-config\.yaml:\d+\): /m);
     expect(out).toContain("**Could not compare**\n\n```\nb.yaml: cannot be read as a sync config: bad\n```");
     expect(out).toContain("**Notes**\n\n```\nno supabase/migrations in main\n```");
+    const again = markdown([diffed(streams({ s: [OWN_LISTS], t: ["SELECT * FROM lists UNION SELECT * FROM lists"] }), streams({ s: [OWN_LISTS] }))]);
+    expect(again).toContain("**Queries it cannot read, or can read now**\n\n- read now, could not before: `t, queries[0]`");
   });
 
   it("keeps every name and SQL from the files in code, so none adds a heading, link, mention, tag or line", () => {
     const hostile = 'x` <img src=x onerror=alert(1)> @octocat [a](https://example.com) **b**\n### c';
     const yaml = (q: string) => `config:\n  edition: 3\nstreams:\n  ${JSON.stringify(hostile)}:\n    auto_subscribe: true\n    query: ${JSON.stringify(q)}\n`;
-    const c = diffed(yaml(OWN_LISTS), yaml("SELECT id, name AS \"```\" FROM lists -- @octocat <b>\u2028### d"), SCHEMA, "a`b@c.yaml");
+    const c = { ...diffed(yaml(OWN_LISTS), yaml("SELECT id, name AS \"```\" FROM lists -- @octocat <b>\u2028### d"), SCHEMA, "a`<i>b@c.yaml"), inCommit: false };
     const out = markdown([c], "<ref>");
+    expect(out).toContain('Not in `"<ref>"`, so all it sends counts as newly sent.');
     // Outside code, only the tool's own words: drop the code spans and blocks, and what is left
     // holds none of the hostile text.
     const prose = out.replace(/^( *)(`{3,})[^\n]*\n[\s\S]*?^\1\2$/gm, "").replace(/(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)/g, "");
-    for (const bit of ["<img", "@octocat", "](", "**b**", "<ref>", "### c", "### d", "<b>"]) expect(prose, bit).not.toContain(bit);
+    for (const bit of ["<img", "@octocat", "](", "**b**", "<ref>", "### c", "### d", "<b>", "<i>"]) expect(prose, bit).not.toContain(bit);
     // The SQL is in a fence longer than the backticks it holds, and on its own lines.
     expect(out).toMatch(/^ {4}````sql$/m);
     expect(out).toContain('AS "```" FROM lists -- @octocat <b> ### d');
