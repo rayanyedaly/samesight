@@ -47,7 +47,7 @@ inputs:
     required: false
     default: samesight
   against:
-    description: "exposure: the commit to compare with, a branch, a tag or a commit id (default on pull_request: the base the checked-out merge commit was made on; on push: the commit before it)"
+    description: "exposure: the commit to compare with, origin/<branch>, a tag or a full commit id (default on pull_request: the base the checked-out merge commit was made on; on push: the commit before it)"
     required: false
     default: ""
   args:
@@ -228,7 +228,7 @@ runs:
               # Checked out as the pull request merged into its base (actions/checkout's default),
               # the base is that merge's first parent, and the change is the pull request's own. Any
               # other commit also undoes what the base gained since the branch left it.
-              read -r -a parents <<< "$(git cat-file -p HEAD | sed -n 's/^parent //p' | tr '\n' ' ')"
+              read -r -a parents <<< "$(git cat-file -p HEAD | sed -n '/^$/,$d; s/^parent //p' | tr '\n' ' ')"
               if [ "${#parents[@]}" -eq 2 ] && [ "${parents[1]}" = "$HEAD_SHA" ]; then
                 AGAINST="${parents[0]}"
               else
@@ -246,7 +246,7 @@ runs:
               ;;
           esac
           if [ -z "$AGAINST" ]; then
-            echo "::error title=samesight::exposure compares with a commit, and a $EVENT_NAME event names none to default to; set against"
+            echo "::error title=samesight::exposure has no default commit to compare with on a $EVENT_NAME event (on a pull request, run it on pull_request); set against"
             exit 1
           fi
         fi
@@ -268,8 +268,8 @@ runs:
         read -r -d '' -a extra <<< "$ARGS" || true
         for arg in "${extra[@]}"; do
           case "$arg" in
-            --against | --against=* | --format | --format=*)
-              echo "::error title=samesight::args cannot hold ${arg%%=*} in exposure mode: the action sets the format, and against is an input of its own"
+            -- | --against | --against=* | --format | --format=*)
+              echo "::error title=samesight::args cannot hold ${arg%%=*} in exposure mode: the action sets the format and the files, and against is an input of its own"
               exit 1
               ;;
           esac
