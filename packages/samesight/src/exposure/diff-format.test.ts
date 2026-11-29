@@ -377,6 +377,8 @@ describe("formatExposureDiffMarkdown", () => {
     const c = { ...diffed(yaml(OWN_LISTS), yaml("SELECT id, name AS \"```\" FROM lists -- @octocat <b>\u2028### d"), SCHEMA, "a`<i>b@c.yaml"), inCommit: false };
     const out = markdown([c], "<ref>");
     expect(out).toContain('Not in `"<ref>"`, so all it sends counts as newly sent.');
+    // Quoted as the text output quotes it, so what it holds shows.
+    expect(out).toContain('#### ``"a`<i>b@c.yaml"``');
     // Outside code, only the tool's own words: drop the code spans and blocks, and what is left
     // holds none of the hostile text.
     const prose = out.replace(/^( *)(`{3,})[^\n]*\n[\s\S]*?^\1\2$/gm, "").replace(/(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)/g, "");
