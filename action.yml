@@ -47,7 +47,7 @@ inputs:
     required: false
     default: samesight
   against:
-    description: "exposure: the commit to compare with, origin/<branch>, a tag or a full commit id (default on pull_request: the base the checked-out merge commit was made on; on push: the commit before it)"
+    description: "exposure: the commit to compare with, any ref the checkout holds; the action fetches a full commit id or origin/<branch> it lacks (default on pull_request: the base the checked-out merge commit was made on; on push: the commit before it)"
     required: false
     default: ""
   args:
@@ -246,7 +246,11 @@ runs:
               ;;
           esac
           if [ -z "$AGAINST" ]; then
-            echo "::error title=samesight::exposure has no default commit to compare with on a $EVENT_NAME event (on a pull request, run it on pull_request); set against"
+            if [ "$EVENT_NAME" = push ]; then
+              echo "::error title=samesight::a push that creates a branch names no commit before it; set against"
+            else
+              echo "::error title=samesight::exposure has no default commit to compare with on a $EVENT_NAME event (on a pull request, run it on pull_request); set against"
+            fi
             exit 1
           fi
         fi
@@ -268,8 +272,8 @@ runs:
         read -r -d '' -a extra <<< "$ARGS" || true
         for arg in "${extra[@]}"; do
           case "$arg" in
-            -- | --against | --against=* | --format | --format=*)
-              echo "::error title=samesight::args cannot hold ${arg%%=*} in exposure mode: the action sets the format and the files, and against is an input of its own"
+            -- | --against | --against=* | --format | --format=* | -h | --help | -v | --version)
+              echo "::error title=samesight::args cannot hold ${arg%%=*} in exposure mode: the action adds flags of its own after args and sets the format, against is an input of its own, and help or the version would compare nothing"
               exit 1
               ;;
           esac
