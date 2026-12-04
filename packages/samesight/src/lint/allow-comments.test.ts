@@ -134,12 +134,79 @@ describe("samesight-allow comments", () => {
     expect(r.allowed).toEqual([]);
     expect(r.unused.map((f) => [f.rule, f.level, f.line, f.message])).toEqual([
       [UNUSED_ALLOW, "warning", 6, "this samesight-allow comment allows nothing: it gives no reason; say why after --, as in # samesight-allow: <rule>[:<name>] -- <reason>"],
-      [UNUSED_ALLOW, "warning", 10, `this samesight-allow comment allows nothing: no rule is named unscoped-querry; the rules are ${RULE_NAMES.join(", ")}`],
+      [UNUSED_ALLOW, "warning", 10, `this samesight-allow comment allows nothing: no rule is named unscoped-querry; the rules are ${RULE_NAMES.filter((r) => r !== UNUSED_ALLOW).join(", ")}`],
       [UNUSED_ALLOW, "warning", 14, "this samesight-allow comment allows nothing: unused-allow cannot be allowed by a comment; fix the comment it reports, or use --allow unused-allow"],
       [UNUSED_ALLOW, "warning", 18, "this samesight-allow comment allows nothing: write it as # samesight-allow: <rule>[:<name>] -- <reason>"],
       [UNUSED_ALLOW, "warning", 22, "this samesight-allow comment allows nothing: there is no unscoped-query finding on line 23 for it to allow"],
       [UNUSED_ALLOW, "warning", 24, "this samesight-allow comment allows nothing: it names no rule; write it as # samesight-allow: <rule>[:<name>] -- <reason>"],
     ]);
+  });
+
+  it("cover a multi-line list item, and a whole stream from the end of its key's line", () => {
+    const item = streams("  catalogue:", "    auto_subscribe: true", "    queries:", "      # samesight-allow: unscoped-query -- public", "      - |", "        SELECT *", "        FROM products", "      - SELECT * FROM prices");
+    expect([at(lint(item).allowed), at(lint(item).kept)]).toEqual([["unscoped-query@9"], ["unscoped-query@11"]]);
+    const key = streams("  catalogue:  # samesight-allow: unscoped-query -- public", "    auto_subscribe: true", "    queries:", "      - SELECT * FROM products", "      - SELECT * FROM prices", "  orders:", "    auto_subscribe: true", "    query: SELECT * FROM orders");
+    expect([at(lint(key).allowed), at(lint(key).kept)]).toEqual([["unscoped-query@7", "unscoped-query@8"], ["unscoped-query@11"]]);
+  });
+
+  it("stop at the end of a stream that ends in a block, before a one-line stream after it", () => {
+    const text = streams("  # samesight-allow: unscoped-query -- public", "  catalogue:", "    auto_subscribe: true", "    query: |", "      SELECT * FROM products", "  b: { auto_subscribe: true, query: SELECT * FROM b }");
+    expect([at(lint(text).allowed), at(lint(text).kept)]).toEqual([["unscoped-query@8"], ["unscoped-query@9"]]);
+  });
+
+  it("keep to their own stream when the same query is written in another", () => {
+    const text = streams("  # samesight-allow: unscoped-query -- public", "  public_products:", "    auto_subscribe: true", "    query: SELECT * FROM products", "  admin_products:", "    auto_subscribe: true", "    query: SELECT * FROM products");
+    const r = lint(text);
+    expect([at(r.allowed), at(r.kept), r.unused]).toEqual([["unscoped-query@7"], ["unscoped-query@10"], []]);
+  });
+
+  it("all count as used when two cover one finding, and the first is the one named", () => {
+    const text = streams("  # samesight-allow: unscoped-query -- the stream is public", "  catalogue:", "    auto_subscribe: true", "    # samesight-allow: unscoped-query -- and so is this query", "    query: SELECT * FROM products");
+    const r = lint(text);
+    expect([r.allowed.map((f) => f.allowedBy), r.unused]).toEqual([[{ comment: { line: 4, reason: "the stream is public" } }], []]);
+  });
+
+  it("report an entry that allows nothing in a comment whose other entries do, with its column and rules", () => {
+    const text = streams("  catalogue:", "    auto_subscribe: true", "    # samesight-allow: unscoped-query, client-scoped:products -- public", "    query: SELECT * FROM products");
+    const r = lint(text);
+    expect(at(r.allowed)).toEqual(["unscoped-query@7"]);
+    expect(r.unused.map((f) => [f.line, f.column, f.subjects, f.message])).toEqual([
+      [6, 5, ["client-scoped"], "client-scoped:products in this samesight-allow comment allows nothing: there is no client-scoped:products finding on line 7 for it to allow"],
+    ]);
+  });
+
+  it("are not called unused for a rule told it could not run in full", () => {
+    const text = streams("  notes:", "    auto_subscribe: true", "    # samesight-allow: rls-off -- notes are never read through the Supabase API", "    query: SELECT * FROM notes WHERE owner_id = auth.user_id()");
+    const found = lintSyncConfig(text, "s.yaml");
+    expect(applyAllowComments("s.yaml", found, allowComments(text, RULE_NAMES), ["rls-off"]).unused).toEqual([]);
+    expect(applyAllowComments("s.yaml", found, allowComments(text, RULE_NAMES)).unused.map((f) => f.line)).toEqual([6]);
+  });
+
+  it("are reported when misplaced: indented deeper than what follows, or with nothing after them", () => {
+    const text = streams(
+      "  a:",
+      "    auto_subscribe: true",
+      "    query: SELECT * FROM a",
+      "    # samesight-allow: unscoped-query -- meant for a",
+      "  b:",
+      "    auto_subscribe: true",
+      "    query: SELECT * FROM b WHERE owner_id = auth.user_id()",
+      "# samesight-allow: unscoped-query -- trailing the file",
+    );
+    const r = lint(text);
+    expect(at(r.kept)).toEqual(["unscoped-query@6"]);
+    expect(r.unused.map((f) => [f.line, f.message])).toEqual([
+      [7, "this samesight-allow comment allows nothing: it is indented deeper than line 8, the first after it, so it may be meant for the lines above; put it right above the query or stream it is about, at that line's indentation"],
+      [11, "this samesight-allow comment allows nothing: nothing follows it"],
+    ]);
+  });
+
+  it("read a reason holding --, a space after a rule's colon, and say when -- has no spaces", () => {
+    const [c] = allowComments(streams("  # samesight-allow: unscoped-query: products -- public -- really", "  a:", "    query: SELECT 1"), RULE_NAMES);
+    expect([c?.entries, c?.reason, c?.problem]).toEqual([[{ rule: "unscoped-query", name: "products" }], "public -- really", undefined]);
+    const [tight] = allowComments(streams("  # samesight-allow: unscoped-query--public", "  a:", "    query: SELECT 1"), RULE_NAMES);
+    expect(tight?.problem).toBe("put a space on each side of the -- before the reason, as in # samesight-allow: <rule>[:<name>] -- <reason>");
+    expect(allowComments(streams("  # samesight-allowance: unscoped-query -- no", "  a:", "    query: SELECT 1"), RULE_NAMES)).toEqual([]);
   });
 
   it("put text from the file on one line", () => {

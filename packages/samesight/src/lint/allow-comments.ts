@@ -56,20 +56,23 @@ export function allowComments(text: string, rules: readonly string[]): AllowComm
 
   const lines = text.split(/\r?\n|\r/);
   const starts = nodeStarts(text);
-  const first = Math.min(...starts.keys());
-  return comments.map((c) => {
+  let first = Number.POSITIVE_INFINITY;
+  for (const start of starts.keys()) first = Math.min(first, start);
+  return comments.map((c): AllowComment => {
     const { line, col } = counter.linePos(c.offset);
+    const parsed = parse(safe(c.source), rules);
+    const comment = { line, column: col, ...parsed };
     const before = (lines[line - 1] ?? "").slice(0, col - 1);
     const node = (target: number) => ({ from: target, to: starts.get(target) ?? target });
-    let scope: AllowComment["scope"];
-    if (before.trim()) scope = node(line);
-    else if (!Number.isFinite(first) || line < first) scope = "file";
-    else {
-      let next = line + 1;
-      while (next <= lines.length && /^\s*(#.*)?$/.test(lines[next - 1] ?? "")) next++;
-      scope = node(next);
-    }
-    return { line, column: col, ...parse(safe(c.source), rules), scope };
+    if (before.trim()) return { ...comment, scope: node(line) };
+    if (line < first) return { ...comment, scope: "file" };
+    let next = line + 1;
+    while (next <= lines.length && /^\s*(#.*)?$/.test(lines[next - 1] ?? "")) next++;
+    // Nothing after it, or a line it is indented deeper than: it is not about what follows.
+    const indent = /^\s*/.exec(lines[next - 1] ?? "")?.[0].length ?? 0;
+    const misplaced =
+      next > lines.length ? "nothing follows it" : col - 1 > indent ? `it is indented deeper than line ${next}, the first after it, so it may be meant for the lines above; put it right above the query or stream it is about, at that line's indentation` : undefined;
+    return { ...comment, scope: node(next), ...(misplaced && !parsed.problem ? { problem: misplaced } : {}) };
   });
 }
 
@@ -78,6 +81,7 @@ function parse(source: string, rules: readonly string[]): Pick<AllowComment, "en
   const body = /^#\s*samesight-allow\s*:(.*)$/.exec(source);
   if (!body) return { entries: [], reason: "", problem: `write it as ${ALLOW_FORM}` };
   const [list = "", ...rest] = (body[1] ?? "").split(/\s--(?:\s|$)/);
+  if (!rest.length && /--/.test(list)) return { entries: [], reason: "", problem: `put a space on each side of the -- before the reason, as in ${ALLOW_FORM}` };
   const reason = rest.join(" -- ").trim();
   const entries = list
     .split(",")
@@ -89,7 +93,7 @@ function parse(source: string, rules: readonly string[]): Pick<AllowComment, "en
     });
   if (!entries.length) return { entries, reason, problem: `it names no rule; write it as ${ALLOW_FORM}` };
   const unknown = entries.filter((e) => !rules.includes(e.rule)).map((e) => e.rule);
-  if (unknown.length) return { entries, reason, problem: `no rule is named ${unknown.join(", ")}; the rules are ${rules.join(", ")}` };
+  if (unknown.length) return { entries, reason, problem: `no rule is named ${unknown.join(", ")}; the rules are ${rules.filter((r) => r !== UNUSED_ALLOW).join(", ")}` };
   if (entries.some((e) => e.rule === UNUSED_ALLOW)) return { entries, reason, problem: `${UNUSED_ALLOW} cannot be allowed by a comment; fix the comment it reports, or use --allow ${UNUSED_ALLOW}` };
   if (!reason) return { entries, reason, problem: `it gives no reason; say why after --, as in ${ALLOW_FORM}` };
   return { entries, reason };
@@ -130,28 +134,44 @@ function nodeStarts(text: string): Map<number, number> {
 }
 
 /**
- * Splits one file's findings by its allow comments, and reports each comment that allows
- * nothing (written wrong, or matching no finding where it stands) as an unused-allow warning.
+ * Splits one file's findings by its allow comments, and reports, as unused-allow warnings,
+ * each comment written wrong and each entry that matches no finding where the comment
+ * stands. Entries for the rules in `incomplete` (those that could not run in full, such as
+ * the RLS rules with no migrations read) are never called unused: their finding may be
+ * there all the same.
  */
-export function applyAllowComments(file: string, findings: LintFinding[], comments: AllowComment[]): { kept: LintFinding[]; allowed: LintFinding[]; unused: LintFinding[] } {
-  const used = new Set<AllowComment>();
+export function applyAllowComments(
+  file: string,
+  findings: LintFinding[],
+  comments: AllowComment[],
+  incomplete: readonly string[] = [],
+): { kept: LintFinding[]; allowed: LintFinding[]; unused: LintFinding[] } {
+  const used = new Set<AllowEntry>();
   const kept: LintFinding[] = [];
   const allowed: LintFinding[] = [];
+  const matches = (e: AllowEntry, f: LintFinding) => e.rule === f.rule && (e.name === undefined || (f.subjects ?? []).includes(e.name));
   for (const f of findings) {
-    const by = comments.filter((c) => !c.problem && covers(c, f) && c.entries.some((e) => e.rule === f.rule && (e.name === undefined || (f.subjects ?? []).includes(e.name))));
-    for (const c of by) used.add(c);
+    const by = comments.filter((c) => !c.problem && covers(c, f) && c.entries.some((e) => matches(e, f)));
+    for (const c of by) for (const e of c.entries) if (matches(e, f)) used.add(e);
     const first = by[0];
     if (first) allowed.push({ ...f, allowedBy: { comment: { line: first.line, reason: first.reason } } });
     else kept.push(f);
   }
-  const unused = comments
-    .filter((c) => !used.has(c))
-    .map((c): LintFinding => {
-      const named = [...new Set(c.entries.map((e) => (e.name === undefined ? e.rule : `${e.rule}:${e.name}`)))].join(", ");
-      const where = c.scope === "file" ? "in this file" : c.scope.from === c.scope.to ? `on line ${c.scope.from}` : `on lines ${c.scope.from}-${c.scope.to}`;
-      const why = c.problem ?? `there is no ${named} finding ${where} for it to allow`;
-      return { rule: UNUSED_ALLOW, level: "warning", file, line: c.line, column: c.column, message: `this samesight-allow comment allows nothing: ${why}`, subjects: c.entries.map((e) => e.rule) };
-    });
+  const unused: LintFinding[] = [];
+  const report = (c: AllowComment, message: string, rules: string[]) =>
+    unused.push({ rule: UNUSED_ALLOW, level: "warning", file, line: c.line, column: c.column, message, subjects: rules });
+  for (const c of comments) {
+    if (c.problem) {
+      report(c, `this samesight-allow comment allows nothing: ${c.problem}`, c.entries.map((e) => e.rule));
+      continue;
+    }
+    const idle = c.entries.filter((e) => !used.has(e) && !incomplete.includes(e.rule));
+    if (!idle.length) continue;
+    const named = [...new Set(idle.map((e) => (e.name === undefined ? e.rule : `${e.rule}:${e.name}`)))].join(", ");
+    const where = c.scope === "file" ? "in this file" : c.scope.from === c.scope.to ? `on line ${c.scope.from}` : `on lines ${c.scope.from}-${c.scope.to}`;
+    const all = idle.length === c.entries.length;
+    report(c, `${all ? "this samesight-allow comment allows" : `${named} in this samesight-allow comment allows`} nothing: there is no ${named} finding ${where} for it to allow`, idle.map((e) => e.rule));
+  }
   return { kept, allowed, unused };
 }
 

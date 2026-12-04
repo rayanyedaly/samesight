@@ -61,7 +61,9 @@ export function runLint(o: LintOptions): LintRun {
       if (o.allowComments === false) findings.push(...found);
       else {
         // A file's comments first, so --allow sees what they leave, unused comments included.
-        const { kept, allowed, unused } = applyAllowComments(file, found, allowComments(text, RULE_NAMES));
+        // Without migrations the RLS rules do not run and personal-columns sees only listed columns.
+        const incomplete = migrations ? [] : ["rls-off", "rls-open", "personal-columns"];
+        const { kept, allowed, unused } = applyAllowComments(file, found, allowComments(text, RULE_NAMES), incomplete);
         findings.push(...kept, ...unused);
         byComment.push(...allowed);
       }
