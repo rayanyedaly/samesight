@@ -78,6 +78,12 @@ Audit's write path does fail one case of it: an insert RLS allows that its write
 
 Accept the finding by table or policy name:
 
+```yaml
+# samesight-allow: rls-open:notes -- notes are public on the website too
+```
+
+The comment covers the query below it (or the one on its line); above a stream or bucket name, all of its queries. It must say why after `--`: one with no reason, or with no such finding where it stands, is reported as [`unused-allow`](unused-allow.md). Or accept it on the command line, where every place that lints the file has to carry it:
+
 ```bash
 npx samesight lint sync-config.yaml --migrations supabase/migrations --allow rls-open:notes
 ```

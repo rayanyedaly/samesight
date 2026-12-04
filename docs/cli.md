@@ -25,7 +25,8 @@ Every command exits 0 when it passes, 1 when it found something (a stale file, a
 | `--db <url>` | The local database. Default: `$SAMESIGHT_DB_URL`, else the `[db]` port in `supabase/config.toml` next to the policy, else the Supabase CLI's default `postgresql://postgres:postgres@127.0.0.1:54322/postgres`. |
 | `--table <name>` | `explain` only: one table. |
 | `--migrations <dir>` | `lint` and `exposure`: the SQL migrations to read tables, primary keys, column comments and (for `lint`) RLS from. Default: `supabase/migrations`, when it exists. |
-| `--allow <rule>[:<name>]` | `lint` only: accept a rule's findings, all of them or those about one stream, bucket, table or policy. Repeatable. |
+| `--allow <rule>[:<name>]` | `lint` only: accept a rule's findings, all of them or those about one stream, bucket, table or policy. Repeatable. A `# samesight-allow:` comment in the sync config does the same next to the query; see [lint](#lint). |
+| `--no-allow-comments` | `lint` and `agent init` (which writes it into the hook command): ignore `# samesight-allow:` comments, so only `--allow` accepts a finding. |
 | `--format <text\|json\|sarif\|github\|markdown>` | `lint`: `json` prints one JSON object on stdout, each finding with its 1-based `line` and `column` where known; `sarif` one SARIF 2.1.0 log; `github` GitHub Actions annotations. Notes stay on stderr, and the exit code is the same in every format. `exposure` takes `text` or `json`, and with `--against` also `markdown` (for a job summary) or `github` (annotations at the queries that reach more users). |
 | `-v`, `--version` | |
 | `-h`, `--help` | |
@@ -113,13 +114,26 @@ That is PowerSync's Trello demo with a made-up migration. Its third parameter qu
 
 Lint proves nothing about what reaches a device: it flags known mistakes in seconds. `samesight-verify audit` tests the rows. The migrations reader is best-effort: it follows plain DDL (`create table`, `alter table` adding, dropping, renaming or retyping columns, adding, dropping or renaming the primary key's constraint (from a unique index too, as `supabase db diff` writes it), enabling or disabling row level security, renaming the table or moving it out of `public`, `create unique index`, `alter index ... rename to`, `comment on column` with `'...'`, `E'...'` or `$$...$$` text, `create policy`, `alter policy`, `drop policy`, `drop table`) in file order, and does not see tables or RLS changed inside functions, `DO` blocks or dynamic SQL. Without migrations, `rls-off` and `rls-open` do not run, and `personal-columns` sees only the columns a query lists, no column comment, and every table as keyed by `id`; lint says so.
 
-Warnings do not fail the run, but each one needs a decision: a warning can be a real leak (`deleted = false` filters rows yet sends every undeleted one to everyone; `auth.user_id() IN (SELECT id FROM profiles)` admits every user, not admins). Fix it, or accept it as below. A finding that is deliberate, such as a table public by design, can be accepted with `--allow unscoped-query:customers` (by stream, bucket, table or policy name) or `--allow not-auto-subscribed` (a whole rule). Allowed findings are counted in the output, never dropped silently, and a misspelt rule name is an error.
+Warnings do not fail the run, but each one needs a decision: a warning can be a real leak (`deleted = false` filters rows yet sends every undeleted one to everyone; `auth.user_id() IN (SELECT id FROM profiles)` admits every user, not admins). Fix it, or accept it as below.
+
+A finding that is deliberate, such as a table public by design, is best accepted in the sync config, next to its query, with why:
+
+```yaml
+streams:
+  # samesight-allow: unscoped-query -- the catalogue is public
+  products:
+    query: SELECT * FROM products
+```
+
+A `# samesight-allow: <rule>[:<name>][, <rule>[:<name>]] -- <reason>` comment covers the YAML node after it: one query, or, above a stream or bucket name, all of its queries. At the end of a line it covers what starts on that line, and before the file's first key the whole file. `<name>` narrows it to the findings about one stream, bucket, table, policy or column, as `--allow` does. The reason after `--` is required. A comment that names no rule or one that does not exist, gives no reason, or has no such finding where it stands allows nothing, and lint reports it as [`unused-allow`](rules/unused-allow.md), a warning. The comment is read from the YAML, so a `#` inside a SQL string is never one.
+
+`--allow unscoped-query:customers` (by stream, bucket, table or policy name) or `--allow not-auto-subscribed` (a whole rule) accepts findings from the command line instead; it applies after the comments, to what they leave. `--no-allow-comments` makes lint ignore the comments, so only `--allow` accepts a finding: for a CI job that wants every exception in one reviewed place. Allowed findings are counted in the output by what accepted them (`1 finding allowed by a samesight-allow comment`), never dropped silently, and a misspelt rule name in `--allow` is an error.
 
 Exit codes: `0` when nothing is an error (warnings and notes do not fail a run), `1` on any error, `2` when a file cannot be read, no sync config is found or an option is wrong.
 
-`--format json` prints one object on stdout, for exits 0, 1 and 2: `$schema` (the URL of that version's schema, which the package also ships as `samesight/schema/lint.schema.json`), `version` (1), `tool` (`samesight`), `toolVersion`, `files` (the sync configs read), `rlsChecked` (whether migrations were read), `findings` and `allowed` (each with its `rule`, `level`, `file`, 1-based `line` and `column` where known, `message` and the `subjects` `--allow` matches), `unreadable` (each file with its `error`), the `errors`, `warnings` and `notes` counted among `findings`, and `exitCode`. When lint cannot run at all (no sync config, a migrations directory it cannot read, an unknown `--allow` rule, a wrong flag) it still prints the object, with `error` saying why and the message on stderr too; only a wrong `--format` value prints nothing on stdout. A later version 1 may add fields; a field's meaning changes only with a new `version`.
+`--format json` prints one object on stdout, for exits 0, 1 and 2: `$schema` (the URL of that version's schema, which the package also ships as `samesight/schema/lint.schema.json`), `version` (1), `tool` (`samesight`), `toolVersion`, `files` (the sync configs read), `rlsChecked` (whether migrations were read), `findings` and `allowed` (each with its `rule`, `level`, `file`, 1-based `line` and `column` where known, `message` and the `subjects` `--allow` matches; an allowed one also has `allowedBy`, either `comment` with the `samesight-allow` comment's `line` and `reason` or `flag` with the `--allow` entry), `unreadable` (each file with its `error`), the `errors`, `warnings` and `notes` counted among `findings`, and `exitCode`. When lint cannot run at all (no sync config, a migrations directory it cannot read, an unknown `--allow` rule, a wrong flag) it still prints the object, with `error` saying why and the message on stderr too; only a wrong `--format` value prints nothing on stdout. A later version 1 may add fields; a field's meaning changes only with a new `version`.
 
-For CI, `--format sarif` prints one SARIF 2.1.0 log for GitHub code scanning (`github/codeql-action/upload-sarif`), which shows a finding on a pull request when its line is part of the change. Each result names its rule, with a link to the rule's page, its file (relative paths stay relative) and, when known, its line and column; findings `--allow` accepted are included as suppressed, and files that could not be read are reported as tool notifications. On a private repository, code scanning needs GitHub Code Security. `--format github` needs nothing: it prints one workflow command per finding (`::error file=sync-config.yaml,line=6,col=12,title=samesight unscoped-query::...`, `::warning` and `::notice` for the others), which GitHub Actions shows as annotations on the run and on the pull request's changed lines. Allowed findings are counted in one `::notice`, not printed.
+For CI, `--format sarif` prints one SARIF 2.1.0 log for GitHub code scanning (`github/codeql-action/upload-sarif`), which shows a finding on a pull request when its line is part of the change. Each result names its rule, with a link to the rule's page, its file (relative paths stay relative) and, when known, its line and column; findings a `samesight-allow` comment accepted are included as suppressed in source (with the comment's reason as the justification), and those `--allow` accepted as suppressed externally, and files that could not be read are reported as tool notifications. On a private repository, code scanning needs GitHub Code Security. `--format github` needs nothing: it prints one workflow command per finding (`::error file=sync-config.yaml,line=6,col=12,title=samesight unscoped-query::...`, `::warning` and `::notice` for the others), which GitHub Actions shows as annotations on the run and on the pull request's changed lines. Allowed findings are counted in one `::notice`, not printed.
 
 The rules, each with a page of its own: an example, what lint prints on it, the fix, and what audit does with it. [Lint rules](rules/index.md) lists them with their levels.
 
@@ -155,6 +169,10 @@ A policy on a synced table that lets any client or any signed-in user through. [
 
 A column that likely holds personal data, sent to users other than the row's owner. [More](rules/personal-columns.md)
 
+#### `unused-allow`
+
+A `samesight-allow` comment that allows nothing. [More](rules/unused-allow.md)
+
 ### `exposure`
 
 Prints, for each table a sync config sends, who receives its rows and which columns, marking those whose name or comment marker looks personal. Like lint, it reads the sync config and the migrations only, needs no policy file, and finds the sync config where lint does.
@@ -172,11 +190,11 @@ Exit codes: `0` whatever the map shows, `2` when a file cannot be read, no sync 
 ### `agent`
 
 ```text
-samesight agent init [file ...] [--migrations <dir>] [--allow <rule>[:<name>]] [--agents claude,codex,cursor] [--print]
-samesight agent hook [file ...] [--migrations <dir>] [--allow <rule>[:<name>]]
+samesight agent init [file ...] [--migrations <dir>] [--allow <rule>[:<name>]] [--no-allow-comments] [--agents claude,codex,cursor] [--print]
+samesight agent hook [file ...] [--migrations <dir>] [--allow <rule>[:<name>]] [--no-allow-comments]
 ```
 
-`agent init` installs the samesight skill for coding agents (in `.claude/skills`, `.agents/skills` and `.cursor/skills`) and the post-edit hook (in `.claude/settings.json` and `.codex/hooks.json`). It never removes a file or changes a setting of yours: it adds the hook beside your hooks, and adds or updates the skill's own files. `--agents` picks among `claude`, `codex` and `cursor` (default: all three), `--print` says what it would write and writes nothing, and the sync configs, `--migrations` and `--allow` given are passed to the hook; their values may hold only ASCII letters and digits, spaces and `_+:./-`, must hold a letter or digit, and may not start with `-`. Each file is written by renaming a new one into place, so a symlink or a hard link at that name is replaced, not written through. It exits 2 when a file cannot be read or written, a folder leads out of the project through a symlink, an option or its value is wrong, or the package has no skill files, and 0 otherwise.
+`agent init` installs the samesight skill for coding agents (in `.claude/skills`, `.agents/skills` and `.cursor/skills`) and the post-edit hook (in `.claude/settings.json` and `.codex/hooks.json`). It never removes a file or changes a setting of yours: it adds the hook beside your hooks, and adds or updates the skill's own files. `--agents` picks among `claude`, `codex` and `cursor` (default: all three), `--print` says what it would write and writes nothing, and the sync configs, `--migrations`, `--allow` and `--no-allow-comments` given are passed to the hook; their values may hold only ASCII letters and digits, spaces and `_+:./-`, must hold a letter or digit, and may not start with `-`. Each file is written by renaming a new one into place, so a symlink or a hard link at that name is replaced, not written through. It exits 2 when a file cannot be read or written, a folder leads out of the project through a symlink, an option or its value is wrong, or the package has no skill files, and 0 otherwise.
 
 `agent hook` is the hook: it reads the hook's JSON on stdin and, when the edit touched a sync config or a migration, lints the sync configs. It exits 2 with the findings on stderr when one is an error or a sync config cannot be read, and 0 otherwise, with warnings, notes or a clean result as `additionalContext` on stdout; a problem of its own (a bad payload, an option it does not take) is a note on stderr with exit 0. Codex support follows Codex's documented hook format and has not been tried with a running Codex yet. See [coding agents](agents.md).
 

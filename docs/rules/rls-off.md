@@ -70,6 +70,12 @@ Audit reads the database, not the migrations. Its Database catalog section fails
 
 When the table's grants to `anon` and `authenticated` are revoked, or RLS is enabled in a way lint cannot follow, accept the finding by table name:
 
+```yaml
+# samesight-allow: rls-off:notes -- grants to anon and authenticated are revoked
+```
+
+The comment covers the query below it (or the one on its line); above a stream or bucket name, all of its queries. It must say why after `--`: one with no reason, or with no such finding where it stands, is reported as [`unused-allow`](unused-allow.md). Or accept it on the command line, where every place that lints the file has to carry it:
+
 ```bash
 npx samesight lint sync-config.yaml --migrations supabase/migrations --allow rls-off:notes
 ```

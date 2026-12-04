@@ -1,0 +1,8 @@
+config:
+  edition: 3
+
+streams:
+  carts:
+    auto_subscribe: true
+    # samesight-allow: unscoped-query -- carts were shared while checkout was in beta
+    query: SELECT * FROM carts WHERE owner_id = auth.user_id()

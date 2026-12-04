@@ -247,7 +247,7 @@ To run later steps whatever the result, use `continue-on-error`, then fail the j
         run: exit 1
 ```
 
-A finding that is deliberate, such as a table public by design, can be accepted with `args: --allow <rule>:<name>`; see [lint](cli.md#lint).
+A finding that is deliberate, such as a table public by design, is best accepted with a `# samesight-allow: <rule>[:<name>] -- <reason>` comment above its query in the sync config, which the pull request's diff shows; `args: --allow <rule>:<name>` accepts it from the workflow instead. To accept findings only in the workflow, set `args: --no-allow-comments`. See [lint](cli.md#lint).
 
 ## Troubleshooting
 

@@ -208,6 +208,21 @@ step("samesight lint catches a leak", () => {
     rmSync(join(cli, "leaky.yaml"));
   }
 });
+step("samesight lint accepts a finding with a samesight-allow comment, and ignores it with --no-allow-comments", () => {
+  writeFileSync(join(cli, "allowed.yaml"), "config:\n  edition: 3\nstreams:\n  all:\n    auto_subscribe: true\n    # samesight-allow: unscoped-query -- inspections are public\n    query: SELECT * FROM inspections\n");
+  try {
+    expectIn(samesight("lint", "allowed.yaml"), "1 finding allowed by a samesight-allow comment", "allowed by a comment");
+    try {
+      samesight("lint", "allowed.yaml", "--no-allow-comments");
+      throw new Error("lint --no-allow-comments passed a leak a comment allowed");
+    } catch (e) {
+      if (e.status !== 1) throw e;
+      expectIn(e.stdout, "(unscoped-query)", "--no-allow-comments");
+    }
+  } finally {
+    rmSync(join(cli, "allowed.yaml"));
+  }
+});
 step("samesight agent init installs the skill and a hook command that blocks a leak", () => {
   const leaky = "config:\n  edition: 3\nstreams:\n  all:\n    auto_subscribe: true\n    query: SELECT * FROM inspections\n";
   writeFileSync(join(cli, "leaky.yaml"), leaky);
