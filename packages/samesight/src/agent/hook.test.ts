@@ -55,6 +55,36 @@ describe("agentHook", () => {
     expect(strict.stderr).toMatch(/^samesight lint found 1 error after this edit:/);
   });
 
+  it("lists accepted findings after the warnings, and quotes a reason whole up to 200 characters", () => {
+    const reason = `a "quoted" back\\slash ${"r".repeat(200 - 22)}`;
+    const text = `config:\n  edition: 3\nstreams:\n  a:\n    auto_subscribe: true\n    # samesight-allow: unscoped-query -- ${reason}\n    query: SELECT * FROM a\n  b:\n    auto_subscribe: true\n    query: SELECT * FROM b WHERE status = 'public'\n`;
+    expect(reason).toHaveLength(200);
+    const dir = project({ "sync-config.yaml": text, "supabase/migrations/1.sql": "create table a (id uuid primary key);\nalter table a enable row level security;\ncreate table b (id uuid primary key, status text);\nalter table b enable row level security;\n" });
+    const r = hook(dir, edited(dir, "sync-config.yaml"));
+    expect(r.code).toBe(0);
+    const lines = context(r).split("\n");
+    expect(lines[0]).toBe("samesight lint found 1 finding in sync-config.yaml, none of them an error. Decide each with the user.");
+    expect(lines[1]).toMatch(/^sync-config\.yaml:10:12 {2}warning {2}unscoped-query/);
+    expect(lines.slice(3)).toEqual([
+      "1 finding accepted by samesight-allow comments (only the user adds, moves or widens one):",
+      `  sync-config.yaml:7  unscoped-query, by the comment on line 6, reason from the file: ${JSON.stringify(reason)}`,
+    ]);
+  });
+
+  it("keeps the errors and the closing instruction when many findings were accepted", () => {
+    const streams = Array.from({ length: 60 }, (_, i) => `  s${i}:\n    auto_subscribe: true\n    # samesight-allow: unscoped-query -- ${"r".repeat(200)}\n    query: SELECT * FROM t${i}\n`).join("");
+    const text = `config:\n  edition: 3\nstreams:\n${streams}  leak:\n    auto_subscribe: true\n    query: SELECT * FROM leak\n`;
+    const dir = project({ "sync-config.yaml": text });
+    const r = hook(dir, edited(dir, "sync-config.yaml"));
+    expect(r.code).toBe(2);
+    const lines = r.stderr.trimEnd().split("\n");
+    expect(lines[0]).toBe("samesight lint found 1 error after this edit:");
+    expect(lines[1]).toMatch(/ {2}error {2}unscoped-query {2}stream leak,/);
+    expect(lines).toContain("and more not shown here: run samesight lint --format json to see them all");
+    expect(lines.at(-1)).toBe("Fix the errors above before going on. If a finding is intended, ask the user before accepting it with a samesight-allow comment or --allow.");
+    expect(r.stderr.length).toBeLessThan(9_500);
+  });
+
   it("keeps the errors when the accepted findings' reasons are long, cutting each reason short", () => {
     const long = "x".repeat(10_000);
     const text = `config:\n  edition: 3\nstreams:\n  a:\n    auto_subscribe: true\n    # samesight-allow: unscoped-query -- ${long}\n    query: SELECT * FROM a\n  b:\n    auto_subscribe: true\n    query: SELECT * FROM b\n`;

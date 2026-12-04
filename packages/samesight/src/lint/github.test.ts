@@ -32,6 +32,8 @@ describe("formatGithub", () => {
       "::notice::1 finding allowed by --allow",
       "::notice file=s.yaml,line=4,col=12,title=samesight unscoped-query%2C allowed::m; accepted by the samesight-allow comment on line 3: public, 100%25",
     ]);
+    // At the file as the repository names it.
+    expect(formatGithub({ kept: [], allowed: [{ ...byComment, file: "./s.yaml" }], unreadable: [] })).toMatch(/^::notice file=s\.yaml,line=4,/);
     // GitHub shows 10 notices a step: the first 8 at their lines, the rest counted.
     const many = Array.from({ length: 11 }, (_, i) => ({ ...byComment, line: i + 1 }));
     const out = formatGithub({ kept: [], allowed: many, unreadable: [] }).split("\n");

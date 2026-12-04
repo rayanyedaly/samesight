@@ -53,6 +53,18 @@ describe("runLint", () => {
     expect([strict.kept.map((f) => [f.file, f.rule]), strict.allowed, strict.code]).toEqual([[["a.yaml", "unscoped-query"]], [], 1]);
   });
 
+  it("calls comments for rules that need migrations unused only when migrations were read", () => {
+    const dir = tempDir();
+    const config = "config:\n  edition: 3\nstreams:\n  mine:\n    auto_subscribe: true\n    # samesight-allow: rls-off, rls-open, personal-columns -- checked by hand\n    query: SELECT * FROM lists WHERE owner_id = auth.user_id()\n";
+    writeFileSync(join(dir, "sync-config.yaml"), config);
+    const without = runLint({ given: [], allow: [], cwd: dir });
+    expect(without.kept).toEqual([]);
+    mkdirSync(join(dir, "supabase", "migrations"), { recursive: true });
+    writeFileSync(join(dir, "supabase", "migrations", "0001_lists.sql"), migration);
+    const withMigrations = runLint({ given: [], allow: [], cwd: dir });
+    expect(withMigrations.kept.map((f) => [f.rule, f.line, f.subjects])).toEqual([["unused-allow", 6, ["rls-off", "rls-open", "personal-columns"]]]);
+  });
+
   it("returns what it would say about a file it cannot read, and prints nothing", () => {
     const dir = tempDir();
     writeFileSync(join(dir, "bad.yaml"), "streams: [\n");
