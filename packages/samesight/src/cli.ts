@@ -142,7 +142,7 @@ async function main(argv: string[]): Promise<number> {
     return 2;
   }
   if (values["no-allow-comments"] !== undefined && command !== "lint" && !(command === "agent" && positionals[1] === "init")) {
-    console.error("samesight: --no-allow-comments is for samesight lint and samesight agent init");
+    console.error("samesight: --no-allow-comments is for samesight lint, samesight agent init and samesight agent hook");
     return 2;
   }
   if (command === "lint") return lint(positionals.slice(1), values.migrations, values.allow ?? [], values.format ?? "text", values["no-allow-comments"] !== true);

@@ -560,7 +560,7 @@ describe("samesight agent init", () => {
   it("takes --no-allow-comments with lint, and refuses it with any other command", { timeout: 30_000 }, async () => {
     for (const args of [["exposure"], ["agent", "nope"], ["init"]]) {
       const r = await cli([...args, "--no-allow-comments"]);
-      expect([r.code, r.stderr], args.join(" ")).toEqual([2, "samesight: --no-allow-comments is for samesight lint and samesight agent init\n"]);
+      expect([r.code, r.stderr], args.join(" ")).toEqual([2, "samesight: --no-allow-comments is for samesight lint, samesight agent init and samesight agent hook\n"]);
     }
   });
 

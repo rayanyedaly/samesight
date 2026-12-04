@@ -71,6 +71,16 @@ describe("agentHook", () => {
     ]);
   });
 
+  it("lists accepted findings after the warnings that come with an error", () => {
+    const text = "config:\n  edition: 3\nstreams:\n  a:\n    auto_subscribe: true\n    # samesight-allow: unscoped-query -- public\n    query: SELECT * FROM a\n  b:\n    auto_subscribe: true\n    query: SELECT * FROM b\n  c:\n    auto_subscribe: true\n    query: SELECT * FROM c WHERE status = 'public'\n";
+    const dir = project({ "sync-config.yaml": text });
+    const lines = hook(dir, edited(dir, "sync-config.yaml")).stderr.split("\n");
+    const notErrors = lines.indexOf("Not errors (decide these with the user):");
+    const accepted = lines.findIndex((l) => l.startsWith("1 finding accepted by samesight-allow comments"));
+    expect(notErrors).toBeGreaterThan(0);
+    expect(accepted).toBeGreaterThan(notErrors + 1);
+  });
+
   it("keeps the errors and the closing instruction when many findings were accepted", () => {
     const streams = Array.from({ length: 60 }, (_, i) => `  s${i}:\n    auto_subscribe: true\n    # samesight-allow: unscoped-query -- ${"r".repeat(200)}\n    query: SELECT * FROM t${i}\n`).join("");
     const text = `config:\n  edition: 3\nstreams:\n${streams}  leak:\n    auto_subscribe: true\n    query: SELECT * FROM leak\n`;

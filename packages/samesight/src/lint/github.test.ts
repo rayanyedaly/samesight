@@ -34,10 +34,14 @@ describe("formatGithub", () => {
     ]);
     // At the file as the repository names it.
     expect(formatGithub({ kept: [], allowed: [{ ...byComment, file: "./s.yaml" }], unreadable: [] })).toMatch(/^::notice file=s\.yaml,line=4,/);
-    // GitHub shows 10 notices a step: the first 8 at their lines, the rest counted.
-    const many = Array.from({ length: 11 }, (_, i) => ({ ...byComment, line: i + 1 }));
-    const out = formatGithub({ kept: [], allowed: many, unreadable: [] }).split("\n");
-    expect([out.length, out.at(-1)]).toEqual([9, "::notice::and 3 findings allowed by samesight-allow comments, not shown at their lines"]);
+    // GitHub shows 10 notices a step: as many at their lines as fit after the other notices, in line order, the rest counted first.
+    const many = (n: number) => Array.from({ length: n }, (_, i) => ({ ...byComment, line: n - i }));
+    expect(formatGithub({ kept: [], allowed: many(10), unreadable: [] }).split("\n")).toHaveLength(10);
+    const eleven = formatGithub({ kept: [], allowed: many(11), unreadable: [] }).split("\n");
+    expect([eleven.length, eleven[0], eleven[1]]).toEqual([10, "::notice::2 findings allowed by samesight-allow comments, not shown at their lines", expect.stringMatching(/^::notice file=s\.yaml,line=1,/)]);
+    const note = { rule: "not-auto-subscribed", level: "info" as const, file: "s.yaml", line: 1, message: "n" };
+    const crowded = formatGithub({ kept: [note, note, note], allowed: [allowed, ...many(7)], unreadable: [] }).split("\n");
+    expect([crowded.length, crowded[4]]).toEqual([10, "::notice::2 findings allowed by samesight-allow comments, not shown at their lines"]);
   });
 
   it("escapes messages and property values so each command stays one line", () => {
