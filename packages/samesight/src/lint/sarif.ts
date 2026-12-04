@@ -25,7 +25,7 @@ export interface SarifResult {
   message: { text: string };
   locations: Location[];
   partialFingerprints: Record<string, string>;
-  suppressions?: { kind: "external"; justification: string }[];
+  suppressions?: { kind: "inSource" | "external"; justification: string }[];
 }
 
 export interface SarifLog {
@@ -73,6 +73,13 @@ export function fingerprint(f: LintFinding): string {
     .digest("hex");
 }
 
+/** Why an allowed finding is suppressed: a samesight-allow comment in the file (with its reason), or --allow. */
+function suppression(f: LintFinding): { kind: "inSource" | "external"; justification: string } {
+  const by = f.allowedBy;
+  if (by && "comment" in by) return { kind: "inSource", justification: `samesight-allow comment on line ${by.comment.line}: ${by.comment.reason}` };
+  return { kind: "external", justification: by && "flag" in by ? `allowed with --allow ${by.flag}` : "allowed with --allow" };
+}
+
 /** The SARIF log for one lint run; `version` is samesight's. */
 export function formatSarif(run: LintRun, version: string): SarifLog {
   const ids = Object.keys(RULE_INFO);
@@ -85,7 +92,7 @@ export function formatSarif(run: LintRun, version: string): SarifLog {
       message: { text: f.message },
       locations: [location(f.file, f.line, f.column)],
       partialFingerprints: { "samesight/v1": fingerprint(f) },
-      ...(allowed ? { suppressions: [{ kind: "external" as const, justification: "allowed with --allow" }] } : {}),
+      ...(allowed ? { suppressions: [suppression(f)] } : {}),
     };
   };
   const notifications = run.unreadable.map((u) => ({

@@ -48,7 +48,7 @@ describe("RULE_NAMES", () => {
   ]);
 
   it("are the rules' own names, each on every finding the rule makes, so --allow reaches each one", () => {
-    expect(RULE_NAMES).toEqual(["unscoped-query", "client-scoped", "user-metadata", "unreadable-query", "not-auto-subscribed", "rls-off", "rls-open", "personal-columns"]);
+    expect(RULE_NAMES).toEqual(["unscoped-query", "client-scoped", "user-metadata", "unreadable-query", "not-auto-subscribed", "rls-off", "rls-open", "personal-columns", "unused-allow"]);
     for (const rule of RULES) {
       const found = lintSyncConfig(everything, "s.yaml", [rule], migrations);
       expect(found.length, rule.ruleName).toBeGreaterThan(0);
@@ -100,6 +100,21 @@ describe("findSyncConfig", () => {
 describe("samesight lint", () => {
   const cli = fileURLToPath(new URL("../cli.ts", import.meta.url));
   const run = (cwd: string, ...args: string[]) => spawnSync(process.execPath, [cli, "lint", ...args], { cwd, encoding: "utf8" });
+
+  it("accepts a finding a samesight-allow comment covers, says so, and ignores comments with --no-allow-comments", { timeout: 30_000 }, () => {
+    const dir = tempDir();
+    const leak = streams.replace("      - SELECT * FROM lists WHERE owner_id = auth.user_id()", "      # samesight-allow: unscoped-query -- lists are shared\n      - SELECT * FROM lists");
+    writeFileSync(join(dir, "sync-config.yaml"), leak);
+    const quiet = run(dir);
+    expect([quiet.status, quiet.stdout]).toEqual([0, "No problems found.\n1 finding allowed by a samesight-allow comment\n"]);
+    const json = JSON.parse(run(dir, "--format", "json").stdout);
+    expect([json.exitCode, json.allowed.map((f: { rule: string; line: number; allowedBy: unknown }) => [f.rule, f.line, f.allowedBy])]).toEqual([0, [["unscoped-query", 9, { comment: { line: 8, reason: "lists are shared" } }]]]);
+    const strict = run(dir, "--no-allow-comments");
+    expect([strict.status, strict.stdout]).toEqual([1, expect.stringMatching(/^sync-config\.yaml:9 {2}error {4}stream user_data, queries\[0\] sends every row of lists/)]);
+    writeFileSync(join(dir, "sync-config.yaml"), streams.replace("      - SELECT", "      # samesight-allow: unscoped-query\n      - SELECT"));
+    const stale = run(dir);
+    expect([stale.status, stale.stdout]).toEqual([0, expect.stringMatching(/^sync-config\.yaml:8 {2}warning {2}this samesight-allow comment allows nothing: it gives no reason; .* {2}\(unused-allow\)\n1 warning\n$/)]);
+  });
 
   it("exits 0 on a clean config, and 2 when there is no config or it cannot be read", { timeout: 30_000 }, () => {
     const dir = tempDir();
@@ -199,7 +214,7 @@ describe("samesight lint", () => {
     ]);
     expect(failed.run.invocations).toEqual([{ executionSuccessful: true }]);
     const allowed = sarif("--allow", "unscoped-query");
-    expect([allowed.status, allowed.run.results[0].suppressions]).toEqual([0, [{ kind: "external", justification: "allowed with --allow" }]]);
+    expect([allowed.status, allowed.run.results[0].suppressions]).toEqual([0, [{ kind: "external", justification: "allowed with --allow unscoped-query" }]]);
     const bad = sarif("sync-config.yaml", "bad.yaml");
     expect([bad.status, bad.run.invocations[0].executionSuccessful, bad.run.results.length]).toEqual([2, false, 1]);
     expect(bad.stderr).toMatch(/bad.yaml: cannot be read as a sync config/);

@@ -4,7 +4,7 @@
  * code scanning needed.
  */
 
-import { type LintLevel, type LintRun, repoPath, sortFindings } from "./finding.ts";
+import { allowedSummary, type LintLevel, type LintRun, repoPath, sortFindings } from "./finding.ts";
 
 const COMMAND: Record<LintLevel, string> = { error: "error", warning: "warning", info: "notice" };
 
@@ -33,7 +33,6 @@ export function formatGithub(run: LintRun): string {
     command(COMMAND[f.level], { file: repoPath(f.file), line: f.line, col: f.line ? f.column : undefined, title: `samesight ${f.rule}` }, f.message),
   );
   for (const u of run.unreadable) lines.push(command("error", { file: repoPath(u.file) }, `could not read: ${u.error}`));
-  const n = run.allowed.length;
-  if (n) lines.push(command("notice", {}, `${n} finding${n === 1 ? "" : "s"} allowed by --allow`));
+  if (run.allowed.length) lines.push(command("notice", {}, allowedSummary(run.allowed)));
   return lines.join("\n");
 }

@@ -26,6 +26,9 @@ describe("formatGithub", () => {
       "::notice::2 findings allowed by --allow",
     ]);
     expect(formatGithub({ kept: [], allowed: [], unreadable: [] })).toBe("");
+    const byComment = { ...allowed, allowedBy: { comment: { line: 3, reason: "public" } } };
+    expect(formatGithub({ kept: [], allowed: [byComment], unreadable: [] })).toBe("::notice::1 finding allowed by a samesight-allow comment");
+    expect(formatGithub({ kept: [], allowed: [allowed, byComment, byComment], unreadable: [] })).toBe("::notice::3 findings allowed: 1 by --allow, 2 by samesight-allow comments");
   });
 
   it("escapes messages and property values so each command stays one line", () => {

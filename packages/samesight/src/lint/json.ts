@@ -36,6 +36,7 @@ function finding(f: LintFinding): LintFinding {
     ...(f.column !== undefined ? { column: f.column } : {}),
     message: f.message,
     ...(f.subjects ? { subjects: [...f.subjects] } : {}),
+    ...(f.allowedBy ? { allowedBy: "comment" in f.allowedBy ? { comment: { line: f.allowedBy.comment.line, reason: f.allowedBy.comment.reason } } : { flag: f.allowedBy.flag } } : {}),
   };
 }
 

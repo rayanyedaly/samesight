@@ -33,7 +33,21 @@
         "line": { "type": "integer", "minimum": 1 },
         "column": { "type": "integer", "minimum": 1 },
         "message": { "type": "string" },
-        "subjects": { "type": "array", "items": { "type": "string" }, "description": "The stream or bucket, table, policy or column it is about: what --allow <rule>:<name> matches." }
+        "subjects": { "type": "array", "items": { "type": "string" }, "description": "The stream or bucket, table, policy or column it is about: what --allow <rule>:<name> matches." },
+        "allowedBy": {
+          "type": "object",
+          "description": "On an allowed finding, what accepted it: a samesight-allow comment in the sync config (comment, with its line and reason) or an --allow entry as given (flag). It holds one of the two.",
+          "additionalProperties": false,
+          "properties": {
+            "comment": {
+              "type": "object",
+              "required": ["line", "reason"],
+              "additionalProperties": false,
+              "properties": { "line": { "type": "integer", "minimum": 1 }, "reason": { "type": "string" } }
+            },
+            "flag": { "type": "string" }
+          }
+        }
       }
     },
     "Unreadable": {
