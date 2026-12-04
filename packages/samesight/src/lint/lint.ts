@@ -75,13 +75,19 @@ const collapse = (s: string) => s.replace(/\s+/g, " ").trim();
  * that holds it (its first content line, for a | or > block), matched with all spacing
  * collapsed. Comments and keys never match, and neither does a longer query that starts
  * the same way. A query written more than once is placed at its copy in the stream or bucket
- * `owner` names, when there is one, else at its first copy; one that is no string in the file
- * has no position.
+ * `owner` names (an alias, *name, counts as a copy where it stands), else, when no owner is
+ * named, at its first copy; one that is no string in the file, or has no copy in the stream
+ * or bucket named, has no position, so it is never placed in another stream.
  */
 export function lineFinder(text: string): (sql: string, owner?: string) => Position | undefined {
   const lines = new LineCounter();
   const doc = parseDocument(text, { lineCounter: lines });
   const at = new Map<string, { position: Position; owner?: string }[]>();
+  const record = (key: string, position: Position, owner: string | undefined) => {
+    const copies = at.get(key) ?? [];
+    if (!at.has(key)) at.set(key, copies);
+    copies.push({ position, ...(owner !== undefined ? { owner } : {}) });
+  };
   visit(doc, {
     Scalar(_, node, path) {
       if (typeof node.value !== "string" || !node.range) return;
@@ -96,13 +102,20 @@ export function lineFinder(text: string): (sql: string, owner?: string) => Posit
         indent.lastIndex = lines.lineStarts[line - 1] ?? 0;
         position = { line, column: (indent.exec(text)?.[0].length ?? 0) + 1 };
       }
-      const owner = ownerOf(path);
-      at.set(key, [...(at.get(key) ?? []), { position, ...(owner !== undefined ? { owner } : {}) }]);
+      record(key, position, ownerOf(path));
+    },
+    Alias(_, node, path) {
+      const target = node.resolve(doc);
+      if (!isScalar(target) || typeof target.value !== "string" || !node.range) return;
+      const key = collapse(target.value);
+      const start = lines.linePos(node.range[0]);
+      if (key) record(key, { line: start.line, column: start.col }, ownerOf(path));
     },
   });
   return (sql, owner) => {
     const copies = at.get(collapse(sql));
-    return (copies?.find((c) => owner !== undefined && c.owner === owner) ?? copies?.[0])?.position;
+    if (owner === undefined) return copies?.[0]?.position;
+    return copies?.find((c) => c.owner === owner)?.position;
   };
 }
 

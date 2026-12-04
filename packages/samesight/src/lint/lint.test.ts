@@ -72,16 +72,26 @@ describe("lineOf", () => {
   it("places a query written in two streams or buckets at the copy in the one named", () => {
     const text = "streams:\n  public:\n    query: SELECT * FROM products\n  admin:\n    with:\n      p: SELECT * FROM products\n    query: SELECT * FROM products\n";
     const at = lineFinder(text);
+    // A stream or bucket with no copy gets no position, never another one's.
     expect([at("SELECT * FROM products"), at("SELECT * FROM products", "admin"), at("SELECT * FROM products", "nowhere")]).toEqual([
       { line: 3, column: 12 },
       { line: 6, column: 10 },
-      { line: 3, column: 12 },
+      undefined,
     ]);
     const rules = "bucket_definitions:\n  a:\n    data:\n      - SELECT * FROM menu\n  b:\n    data:\n      - SELECT * FROM menu\n";
     expect(lineFinder(rules)("SELECT * FROM menu", "b")).toEqual({ line: 7, column: 9 });
     // Lint names each stream's own copy.
     const twice = "config:\n  edition: 3\nstreams:\n  a:\n    auto_subscribe: true\n    query: SELECT * FROM products\n  b:\n    auto_subscribe: true\n    query: SELECT * FROM products\n";
     expect(lintSyncConfig(twice, "s.yaml").map((f) => [f.subjects?.[0], f.line])).toEqual([
+      ["a", 6],
+      ["b", 9],
+    ]);
+  });
+
+  it("places a query an alias repeats at the alias, in its own stream", () => {
+    const text = "config:\n  edition: 3\nstreams:\n  a:\n    auto_subscribe: true\n    query: &q SELECT * FROM lists\n  b:\n    auto_subscribe: true\n    query: *q\n";
+    expect(lineFinder(text)("SELECT * FROM lists", "b")).toEqual({ line: 9, column: 12 });
+    expect(lintSyncConfig(text, "s.yaml").map((f) => [f.subjects?.[0], f.line])).toEqual([
       ["a", 6],
       ["b", 9],
     ]);
