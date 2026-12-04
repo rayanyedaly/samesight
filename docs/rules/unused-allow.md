@@ -19,7 +19,7 @@ A comment that accepts nothing is reported, so none sits in the file looking lik
 - it has no reason after `--`;
 - it names no rule, or a rule that does not exist (a misspelt rule would otherwise allow nothing and look like it worked);
 - it names `unused-allow` itself;
-- it is indented deeper than the line after it (so it may be meant for the lines above), or nothing follows it;
+- it is indented deeper than the line after it (so it may be meant for the lines above), unless the line before it opens the block the next line is in (a key ending in `:`, with a list at its own indentation after it), or nothing follows it;
 - there is no finding of its rule where it stands: the query was fixed, the finding moved, or the comment sits above the wrong line. A comment naming several rules is reported for each that matches nothing.
 
 With no migrations read, `rls-off` and `rls-open` do not run and `personal-columns` sees only the columns queries list, so a comment naming one of them is not reported then.

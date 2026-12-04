@@ -28,7 +28,7 @@
 | `file` | The sync config the finding is in. |
 | `line`, `column` | Where in that file, 1-based. Absent when the finding is about the whole file. |
 | `message` | What is wrong, in one sentence. |
-| `subjects` | The names the finding is about: the stream or bucket, table, policy or column (for `unused-allow`, the rules the comment names). `--allow <rule>:<name>` and `# samesight-allow: <rule>:<name>` match one of these. |
+| `subjects` | The names the finding is about: the stream or bucket, table, policy or column (for `unused-allow`, the rules in the comment that allowed nothing). `--allow <rule>:<name>` and `# samesight-allow: <rule>:<name>` match one of these. |
 | `allowedBy` | Only in `allowed`: what accepted it, either `{ "comment": { "line": ..., "reason": ... } }` (a `samesight-allow` comment in the sync config, its line and reason) or `{ "flag": ... }` (the `--allow` entry). |
 
 Read `exitCode` and `error` first: when lint could not run, `findings` is empty and proves nothing.
