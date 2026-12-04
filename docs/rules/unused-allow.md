@@ -12,14 +12,17 @@ A comment in the sync config accepts the findings of the rules it names, with th
 # samesight-allow: <rule>[:<name>][, <rule>[:<name>]] -- <reason>
 ```
 
-It covers the YAML node after it: one query, or, above a stream or bucket name, all of its queries. At the end of a line it covers what starts on that line; before the file's first key, the whole file. The name, when given, matches as `--allow <rule>:<name>` does: a stream, bucket, table, policy or column the finding is about.
+It covers the YAML node after it, at that node's indentation: one query; above a stream or bucket name, all of its queries; above `streams:` or `bucket_definitions:`, all of them. At the end of a line it covers what starts on that line; before the file's first key, the whole file. The name, when given, matches as `--allow <rule>:<name>` does: a stream, bucket, table, policy or column the finding is about.
 
 A comment that accepts nothing is reported, so none sits in the file looking like a decision that still holds:
 
 - it has no reason after `--`;
 - it names no rule, or a rule that does not exist (a misspelt rule would otherwise allow nothing and look like it worked);
 - it names `unused-allow` itself;
-- there is no finding of its rule where it stands: the query was fixed, the finding moved, or the comment sits above the wrong line.
+- it is indented deeper than the line after it (so it may be meant for the lines above), or nothing follows it;
+- there is no finding of its rule where it stands: the query was fixed, the finding moved, or the comment sits above the wrong line. A comment naming several rules is reported for each that matches nothing.
+
+With no migrations read, `rls-off` and `rls-open` do not run and `personal-columns` sees only the columns queries list, so a comment naming one of them is not reported then.
 
 ## Example
 

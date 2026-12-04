@@ -90,8 +90,8 @@ Keep the app working. A fix that drops rows the app needs is not a fix; if the o
 
 Never do these without the user's explicit say-so, given for this finding:
 
-- accept a finding with a `# samesight-allow:` comment in the sync config, or add, move or widen one (a rule without a name, or a comment above a whole stream or the whole file, accepts more than one finding);
-- accept a finding with `--allow`, add `--allow` or `--no-allow-comments` to a hook command, a CI workflow, a package script or any other place lint runs;
+- accept a finding with a `# samesight-allow:` comment in the sync config, or add, move or widen one (a rule without a name, or a comment above a whole stream, above `streams:` or `bucket_definitions:`, or before the first key, accepts more than one finding);
+- accept a finding with `--allow`, or add or remove `--allow` or `--no-allow-comments` in a hook command, a CI workflow, a package script or any other place lint runs;
 - weaken, widen or delete an RLS policy, a grant or a filter in the sync config to make a finding go away;
 - disable RLS on a table, or mark a column `samesight:not-personal`, to quiet lint.
 

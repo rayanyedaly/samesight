@@ -247,7 +247,7 @@ To run later steps whatever the result, use `continue-on-error`, then fail the j
         run: exit 1
 ```
 
-A finding that is deliberate, such as a table public by design, is best accepted with a `# samesight-allow: <rule>[:<name>] -- <reason>` comment above its query in the sync config, which the pull request's diff shows; `args: --allow <rule>:<name>` accepts it from the workflow instead. To accept findings only in the workflow, set `args: --no-allow-comments`. See [lint](cli.md#lint).
+A finding that is deliberate, such as a table public by design, is best accepted with a `# samesight-allow: <rule>[:<name>] -- <reason>` comment above its query in the sync config, which the pull request's diff shows; `args: --allow <rule>:<name>` accepts it from the workflow instead. In lint mode each finding a comment accepted is annotated as a notice on its line, with the comment's reason, and in SARIF it is marked suppressed, which code scanning shows as dismissed rather than open: a comment merged to the default branch closes the alert. Treat the sync config like code that grants access: review its changes (a `CODEOWNERS` entry for it helps), and where pull requests come from people you do not trust, set `args: --no-allow-comments`, so only the workflow accepts findings. See [lint](cli.md#lint).
 
 ## Troubleshooting
 
