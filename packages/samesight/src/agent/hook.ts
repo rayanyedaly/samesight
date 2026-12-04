@@ -126,8 +126,8 @@ function answer(input: string, options: HookOptions, env: HookEnv): HookResult {
         `${count(byComment.length, "finding")} accepted by samesight-allow comments (only the user adds, moves or widens one):`,
         ...byComment.map((f) => {
           const by = f.allowedBy && "comment" in f.allowedBy ? f.allowedBy.comment : { line: 0, reason: "" };
-          const reason = by.reason.length > REASON ? `${by.reason.slice(0, REASON)}...` : by.reason;
-          return `  ${oneLine([f.file, f.line].filter((x) => x !== undefined).join(":"))}  ${f.rule}, by the comment on line ${by.line}, reason from the file: ${JSON.stringify(oneLine(reason))}`;
+          const cut = by.reason.length > REASON ? ` (cut; ${by.reason.length} characters in the file)` : "";
+          return `  ${oneLine([f.file, f.line].filter((x) => x !== undefined).join(":"))}  ${f.rule}, by the comment on line ${by.line}, reason from the file: ${JSON.stringify(oneLine(by.reason.slice(0, REASON)))}${cut}`;
         }),
       ]
     : [];

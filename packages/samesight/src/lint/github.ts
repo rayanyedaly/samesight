@@ -4,7 +4,7 @@
  * code scanning needed.
  */
 
-import { allowedSummary, type LintFinding, type LintLevel, type LintRun, repoPath, sortFindings } from "./finding.ts";
+import { allowedSummary, type LintLevel, type LintRun, repoPath, sortFindings } from "./finding.ts";
 
 const COMMAND: Record<LintLevel, string> = { error: "error", warning: "warning", info: "notice" };
 
@@ -27,26 +27,30 @@ export function command(name: string, properties: Record<string, string | number
   return `::${name}${props ? ` ${props}` : ""}::${escapeData(message)}`;
 }
 
+/** How many findings comments accepted get a notice at their line: GitHub shows 10 notices a step. */
+const COMMENT_NOTICES = 8;
+
 /**
- * One command per kept finding and per unreadable file; a notice at each finding a
- * samesight-allow comment accepted, with the comment's reason, so the acceptance shows on the
- * pull request's line; then one notice counting what --allow accepted.
+ * One command per kept finding and per unreadable file; one notice counting what --allow
+ * accepted; then a notice at each finding a samesight-allow comment accepted, with the
+ * comment's reason, so the acceptance shows on the pull request's line, the first few at their
+ * lines and the rest counted.
  */
 export function formatGithub(run: LintRun): string {
   const lines = sortFindings(run.kept).map((f) =>
     command(COMMAND[f.level], { file: repoPath(f.file), line: f.line, col: f.line ? f.column : undefined, title: `samesight ${f.rule}` }, f.message),
   );
   for (const u of run.unreadable) lines.push(command("error", { file: repoPath(u.file) }, `could not read: ${u.error}`));
-  const byFlag: LintFinding[] = [];
-  for (const f of sortFindings(run.allowed)) {
-    const by = f.allowedBy;
-    if (!by || !("comment" in by)) {
-      byFlag.push(f);
-      continue;
-    }
-    const where = { file: repoPath(f.file), line: f.line, col: f.line ? f.column : undefined, title: `samesight ${f.rule}, allowed` };
-    lines.push(command("notice", where, `${f.message}; accepted by the samesight-allow comment on line ${by.comment.line}: ${by.comment.reason}`));
-  }
+  const allowed = sortFindings(run.allowed);
+  const byComment = allowed.filter((f) => f.allowedBy && "comment" in f.allowedBy);
+  const byFlag = allowed.filter((f) => !byComment.includes(f));
   if (byFlag.length) lines.push(command("notice", {}, allowedSummary(byFlag)));
+  for (const f of byComment.slice(0, COMMENT_NOTICES)) {
+    const by = f.allowedBy && "comment" in f.allowedBy ? f.allowedBy.comment : { line: 0, reason: "" };
+    const where = { file: repoPath(f.file), line: f.line, col: f.line ? f.column : undefined, title: `samesight ${f.rule}, allowed` };
+    lines.push(command("notice", where, `${f.message}; accepted by the samesight-allow comment on line ${by.line}: ${by.reason}`));
+  }
+  const more = byComment.length - COMMENT_NOTICES;
+  if (more > 0) lines.push(command("notice", {}, `and ${allowedSummary(byComment.slice(COMMENT_NOTICES))}, not shown at their lines`));
   return lines.join("\n");
 }

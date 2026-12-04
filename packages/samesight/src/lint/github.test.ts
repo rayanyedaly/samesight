@@ -29,9 +29,13 @@ describe("formatGithub", () => {
     // A finding a comment accepted gets a notice at its line, with the comment's reason.
     const byComment = { ...allowed, line: 4, column: 12, allowedBy: { comment: { line: 3, reason: "public, 100%" } } };
     expect(formatGithub({ kept: [], allowed: [allowed, byComment], unreadable: [] }).split("\n")).toEqual([
-      "::notice file=s.yaml,line=4,col=12,title=samesight unscoped-query%2C allowed::m; accepted by the samesight-allow comment on line 3: public, 100%25",
       "::notice::1 finding allowed by --allow",
+      "::notice file=s.yaml,line=4,col=12,title=samesight unscoped-query%2C allowed::m; accepted by the samesight-allow comment on line 3: public, 100%25",
     ]);
+    // GitHub shows 10 notices a step: the first 8 at their lines, the rest counted.
+    const many = Array.from({ length: 11 }, (_, i) => ({ ...byComment, line: i + 1 }));
+    const out = formatGithub({ kept: [], allowed: many, unreadable: [] }).split("\n");
+    expect([out.length, out.at(-1)]).toEqual([9, "::notice::and 3 findings allowed by samesight-allow comments, not shown at their lines"]);
   });
 
   it("escapes messages and property values so each command stays one line", () => {

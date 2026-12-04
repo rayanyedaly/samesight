@@ -64,7 +64,7 @@ describe("agentHook", () => {
     const lines = r.stderr.split("\n");
     expect(lines[0]).toBe("samesight lint found 1 error after this edit:");
     expect(lines[1]).toMatch(/^sync-config\.yaml:10:12 {2}error {2}unscoped-query {2}stream b,/);
-    expect(lines).toContainEqual(`  sync-config.yaml:7  unscoped-query, by the comment on line 6, reason from the file: "${"x".repeat(200)}..."`);
+    expect(lines).toContainEqual(`  sync-config.yaml:7  unscoped-query, by the comment on line 6, reason from the file: "${"x".repeat(200)}" (cut; 10000 characters in the file)`);
     expect(r.stderr.length).toBeLessThan(9_500);
   });
 

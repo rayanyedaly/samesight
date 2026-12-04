@@ -8,7 +8,7 @@
  */
 
 import { isMap, isPair, isScalar, isSeq, LineCounter, Parser, parseDocument, visit } from "yaml";
-import { safe } from "../exposure/text.ts";
+import { named, safe } from "../exposure/text.ts";
 import type { LintFinding } from "./finding.ts";
 
 /** The rule unused allow comments are reported under. */
@@ -68,20 +68,27 @@ export function allowComments(text: string, rules: readonly string[]): AllowComm
     if (line < first) return { ...comment, scope: "file" };
     let next = line + 1;
     while (next <= lines.length && /^\s*(#.*)?$/.test(lines[next - 1] ?? "")) next++;
-    // Nothing after it, or a line it is indented deeper than: it is not about what follows.
-    const indent = /^\s*/.exec(lines[next - 1] ?? "")?.[0].length ?? 0;
+    // Nothing after it, or indented deeper than the line after it and no deeper than the one
+    // before it (a list item's - counting as indentation): it may be about the lines above.
+    let previous = line - 1;
+    while (previous >= 1 && /^\s*(#.*)?$/.test(lines[previous - 1] ?? "")) previous--;
+    const indent = (n: number, items = false) => (items ? /^\s*(?:-\s+)*/ : /^\s*/).exec(lines[n - 1] ?? "")?.[0].length ?? 0;
+    const deeper = col - 1 > indent(next) && previous >= 1 && col - 1 <= indent(previous, true);
     const misplaced =
-      next > lines.length ? "nothing follows it" : col - 1 > indent ? `it is indented deeper than line ${next}, the first after it, so it may be meant for the lines above; put it right above the query or stream it is about, at that line's indentation` : undefined;
+      next > lines.length ? "nothing follows it" : deeper ? `it is indented deeper than line ${next}, the first after it, so it may be meant for the lines above; put it right above the query or stream it is about, at that line's indentation` : undefined;
     return { ...comment, scope: node(next), ...(misplaced && !parsed.problem ? { problem: misplaced } : {}) };
   });
 }
+
+/** A name from a comment as messages repeat it: quoted when it is not a plain name, and cut short. */
+const shown = (name: string) => named(name.length > 80 ? `${name.slice(0, 80)}...` : name);
 
 /** The entries and reason of one comment, or what is wrong with it. */
 function parse(source: string, rules: readonly string[]): Pick<AllowComment, "entries" | "reason" | "problem"> {
   const body = /^#\s*samesight-allow\s*:(.*)$/.exec(source);
   if (!body) return { entries: [], reason: "", problem: `write it as ${ALLOW_FORM}` };
   const [list = "", ...rest] = (body[1] ?? "").split(/\s--(?:\s|$)/);
-  if (!rest.length && /--/.test(list)) return { entries: [], reason: "", problem: `put a space on each side of the -- before the reason, as in ${ALLOW_FORM}` };
+  if (!rest.length && /\s--|--\s/.test(list)) return { entries: [], reason: "", problem: `put a space on each side of the -- before the reason, as in ${ALLOW_FORM}` };
   const reason = rest.join(" -- ").trim();
   const entries = list
     .split(",")
@@ -92,7 +99,7 @@ function parse(source: string, rules: readonly string[]): Pick<AllowComment, "en
       return at === -1 ? { rule: e } : { rule: e.slice(0, at).trim(), name: e.slice(at + 1).trim() };
     });
   if (!entries.length) return { entries, reason, problem: `it names no rule; write it as ${ALLOW_FORM}` };
-  const unknown = entries.filter((e) => !rules.includes(e.rule)).map((e) => e.rule);
+  const unknown = entries.filter((e) => !rules.includes(e.rule)).map((e) => shown(e.rule));
   if (unknown.length) return { entries, reason, problem: `no rule is named ${unknown.join(", ")}; the rules are ${rules.filter((r) => r !== UNUSED_ALLOW).join(", ")}` };
   if (entries.some((e) => e.rule === UNUSED_ALLOW)) return { entries, reason, problem: `${UNUSED_ALLOW} cannot be allowed by a comment; fix the comment it reports, or use --allow ${UNUSED_ALLOW}` };
   if (!reason) return { entries, reason, problem: `it gives no reason; say why after --, as in ${ALLOW_FORM}` };
@@ -167,7 +174,7 @@ export function applyAllowComments(
     }
     const idle = c.entries.filter((e) => !used.has(e) && !incomplete.includes(e.rule));
     if (!idle.length) continue;
-    const named = [...new Set(idle.map((e) => (e.name === undefined ? e.rule : `${e.rule}:${e.name}`)))].join(", ");
+    const named = [...new Set(idle.map((e) => (e.name === undefined ? e.rule : `${e.rule}:${shown(e.name)}`)))].join(", ");
     const where = c.scope === "file" ? "in this file" : c.scope.from === c.scope.to ? `on line ${c.scope.from}` : `on lines ${c.scope.from}-${c.scope.to}`;
     const all = idle.length === c.entries.length;
     report(c, `${all ? "this samesight-allow comment allows" : `${named} in this samesight-allow comment allows`} nothing: there is no ${named} finding ${where} for it to allow`, idle.map((e) => e.rule));

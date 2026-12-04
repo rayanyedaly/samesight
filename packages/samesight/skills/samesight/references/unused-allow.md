@@ -5,7 +5,7 @@ Level: warning.
 
 A samesight-allow comment that allows nothing.
 
-A # samesight-allow: <rule>[:<name>] -- <reason> comment accepts the findings of the rules it names in the YAML node after it (or at the end of its line, or, before the first key, in the whole file). One that names no rule, a rule that does not exist, or no reason, or that has no such finding where it stands, accepts nothing: the finding it was meant for was fixed, or moved, or the comment sits in the wrong place. Delete it or move it next to the query it is about.
+A # samesight-allow: <rule>[:<name>] -- <reason> comment accepts the findings of the rules it names in the YAML node after it (or at the end of its line, or, before the first key, in the whole file). One that names no rule, a rule that does not exist, or no reason, that is indented deeper than the line after it, or that has no such finding where it stands, accepts nothing: the finding it was meant for was fixed, or moved, or the comment sits in the wrong place. Each rule in a comment that matches nothing is reported too. Delete it or move it next to the query it is about.
 
 ## Example
 

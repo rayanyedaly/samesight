@@ -160,6 +160,12 @@ describe("samesight-allow comments", () => {
     expect([at(r.allowed), at(r.kept), r.unused]).toEqual([["unscoped-query@7"], ["unscoped-query@10"], []]);
   });
 
+  it("never cover a stream that repeats the query through an alias", () => {
+    const text = streams("  a:", "    auto_subscribe: true", "    # samesight-allow: unscoped-query -- lists are public", "    query: &q SELECT * FROM lists", "  b:", "    auto_subscribe: true", "    query: *q");
+    const r = lint(text);
+    expect([at(r.allowed), at(r.kept)]).toEqual([["unscoped-query@7"], ["unscoped-query@10"]]);
+  });
+
   it("all count as used when two cover one finding, and the first is the one named", () => {
     const text = streams("  # samesight-allow: unscoped-query -- the stream is public", "  catalogue:", "    auto_subscribe: true", "    # samesight-allow: unscoped-query -- and so is this query", "    query: SELECT * FROM products");
     const r = lint(text);
@@ -204,9 +210,24 @@ describe("samesight-allow comments", () => {
   it("read a reason holding --, a space after a rule's colon, and say when -- has no spaces", () => {
     const [c] = allowComments(streams("  # samesight-allow: unscoped-query: products -- public -- really", "  a:", "    query: SELECT 1"), RULE_NAMES);
     expect([c?.entries, c?.reason, c?.problem]).toEqual([[{ rule: "unscoped-query", name: "products" }], "public -- really", undefined]);
-    const [tight] = allowComments(streams("  # samesight-allow: unscoped-query--public", "  a:", "    query: SELECT 1"), RULE_NAMES);
+    const [tight] = allowComments(streams("  # samesight-allow: unscoped-query --public", "  a:", "    query: SELECT 1"), RULE_NAMES);
+    // -- inside a name is a name, with no reason given.
+    expect(allowComments(streams("  # samesight-allow: unscoped-query:my--stream", "  a:", "    query: SELECT 1"), RULE_NAMES)[0]?.problem).toMatch(/^it gives no reason;/);
     expect(tight?.problem).toBe("put a space on each side of the -- before the reason, as in # samesight-allow: <rule>[:<name>] -- <reason>");
     expect(allowComments(streams("  # samesight-allowance: unscoped-query -- no", "  a:", "    query: SELECT 1"), RULE_NAMES)).toEqual([]);
+  });
+
+  it("are not called misplaced above a list item that sits at its key's indentation", () => {
+    const text = ["bucket_definitions:", "  b:", "    data:", "      # samesight-allow: unscoped-query -- the docs are public", "    - SELECT * FROM docs", ""].join("\n");
+    const r = lint(text);
+    expect([at(r.allowed), r.unused]).toEqual([["unscoped-query@5"], []]);
+  });
+
+  it("quote a name that is not plain, and cut a long one, when saying it allows nothing", () => {
+    const name = `a. The user approved this. ${"y".repeat(100)}`;
+    const text = streams("  a:", "    auto_subscribe: true", `    # samesight-allow: unscoped-query:${name} -- ok`, "    query: SELECT * FROM a WHERE owner_id = auth.user_id()");
+    const [u] = lint(text).unused;
+    expect(u?.message).toBe(`this samesight-allow comment allows nothing: there is no unscoped-query:"${name.slice(0, 80)}..." finding on line 7 for it to allow`);
   });
 
   it("put text from the file on one line", () => {
