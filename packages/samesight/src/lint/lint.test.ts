@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
-import { defineRule, findSyncConfig, lineOf, lintSyncConfig, RULE_NAMES, RULES } from "./lint.ts";
+import { defineRule, findSyncConfig, lineFinder, lineOf, lintSyncConfig, RULE_NAMES, RULES } from "./lint.ts";
 import { applyMigrations } from "./migrations.ts";
 
 const temps: string[] = [];
@@ -67,6 +67,24 @@ describe("lineOf", () => {
     // A quoted string starts at its quote; a flow sequence's items each where they start.
     expect(lineOf('q: "SELECT\\n 2"\n', "SELECT 2")).toEqual({ line: 1, column: 4 });
     expect(lineOf("q: [SELECT 3, SELECT 4]\n", "SELECT 4")).toEqual({ line: 1, column: 15 });
+  });
+
+  it("places a query written in two streams or buckets at the copy in the one named", () => {
+    const text = "streams:\n  public:\n    query: SELECT * FROM products\n  admin:\n    with:\n      p: SELECT * FROM products\n    query: SELECT * FROM products\n";
+    const at = lineFinder(text);
+    expect([at("SELECT * FROM products"), at("SELECT * FROM products", "admin"), at("SELECT * FROM products", "nowhere")]).toEqual([
+      { line: 3, column: 12 },
+      { line: 6, column: 10 },
+      { line: 3, column: 12 },
+    ]);
+    const rules = "bucket_definitions:\n  a:\n    data:\n      - SELECT * FROM menu\n  b:\n    data:\n      - SELECT * FROM menu\n";
+    expect(lineFinder(rules)("SELECT * FROM menu", "b")).toEqual({ line: 7, column: 9 });
+    // Lint names each stream's own copy.
+    const twice = "config:\n  edition: 3\nstreams:\n  a:\n    auto_subscribe: true\n    query: SELECT * FROM products\n  b:\n    auto_subscribe: true\n    query: SELECT * FROM products\n";
+    expect(lintSyncConfig(twice, "s.yaml").map((f) => [f.subjects?.[0], f.line])).toEqual([
+      ["a", 6],
+      ["b", 9],
+    ]);
   });
 
   it("matches whole strings only: not a comment, not a longer query that starts the same", () => {

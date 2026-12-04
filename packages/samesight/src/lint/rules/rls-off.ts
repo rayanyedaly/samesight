@@ -16,11 +16,11 @@ export const rlsOff: LintRule = defineRule(RULE, ({ file, config, migrations, li
   if (!migrations) return [];
   return [...sentTables(config)]
     .filter(([table]) => !migrations.rls.has(table))
-    .map(([table, sql]) => ({
+    .map(([table, { sql, stream }]) => ({
       rule: RULE,
       level: "warning" as const,
       file,
-      ...lineOf(sql),
+      ...lineOf(sql, stream),
       subjects: [table],
       message: `${table} is synced, but the migrations never enable row level security on it, so unless its grants to anon and authenticated were revoked, any client can read and change every row through the Supabase API`,
     }));
