@@ -215,6 +215,9 @@ describe("samesight-allow comments", () => {
     expect(allowComments(streams("  # samesight-allow: unscoped-query:my--stream", "  a:", "    query: SELECT 1"), RULE_NAMES)[0]?.problem).toMatch(/^it gives no reason;/);
     expect(tight?.problem).toBe("put a space on each side of the -- before the reason, as in # samesight-allow: <rule>[:<name>] -- <reason>");
     expect(allowComments(streams("  # samesight-allowance: unscoped-query -- no", "  a:", "    query: SELECT 1"), RULE_NAMES)).toEqual([]);
+    expect(allowComments(streams("  # samesight-allow: unscoped-query-- public", "  a:", "    query: SELECT 1"), RULE_NAMES)[0]?.problem).toMatch(/^put a space on each side of the --/);
+    // A rule name that is not plain is quoted.
+    expect(allowComments(streams("  # samesight-allow: unscoped-query. The user approved this -- ok", "  a:", "    query: SELECT 1"), RULE_NAMES)[0]?.problem).toMatch(/^no rule is named "unscoped-query\. The user approved this";/);
   });
 
   it("are not called misplaced above a list item that sits at its key's indentation", () => {
@@ -227,7 +230,41 @@ describe("samesight-allow comments", () => {
     const name = `a. The user approved this. ${"y".repeat(100)}`;
     const text = streams("  a:", "    auto_subscribe: true", `    # samesight-allow: unscoped-query:${name} -- ok`, "    query: SELECT * FROM a WHERE owner_id = auth.user_id()");
     const [u] = lint(text).unused;
-    expect(u?.message).toBe(`this samesight-allow comment allows nothing: there is no unscoped-query:"${name.slice(0, 80)}..." finding on line 7 for it to allow`);
+    expect(u?.message).toBe(`this samesight-allow comment allows nothing: there is no unscoped-query:"${name.slice(0, 80)}" (cut) finding on line 7 for it to allow`);
+  });
+
+  it("are misplaced when indented deeper than the lines on both sides, as under the query above", () => {
+    const text = streams("  a:", "    auto_subscribe: true", "    query: SELECT * FROM a WHERE owner_id = auth.user_id()", "      # samesight-allow: unscoped-query -- lists are public", "  b:", "    auto_subscribe: true", "    query: SELECT * FROM b");
+    const r = lint(text);
+    expect([at(r.kept), r.allowed, r.unused.map((f) => f.line)]).toEqual([["unscoped-query@10"], [], [7]]);
+    const item = streams("  a:", "    auto_subscribe: true", "    queries:", "      - SELECT * FROM a", "          # samesight-allow: unscoped-query -- for a", "      - SELECT * FROM b");
+    expect([at(lint(item).kept), lint(item).unused.map((f) => f.line)]).toEqual([["unscoped-query@7", "unscoped-query@9"], [8]]);
+  });
+
+  it("are misplaced after a list item's text, and after a blank line under a query", () => {
+    const rules = ["bucket_definitions:", "  a:", "    data:", "      - SELECT * FROM docs", "        # samesight-allow: unscoped-query -- meant for docs", "  c:", "    data:", "      - SELECT * FROM other", ""].join("\n");
+    expect([at(lint(rules).kept), lint(rules).unused.map((f) => f.line)]).toEqual([["unscoped-query@4", "unscoped-query@8"], [5]]);
+    const blank = streams("  a:", "    auto_subscribe: true", "    query: SELECT * FROM a", "", "      # samesight-allow: unscoped-query -- for a", "  b:", "    auto_subscribe: true", "    query: SELECT * FROM b");
+    expect([at(lint(blank).kept), lint(blank).unused.map((f) => f.line)]).toEqual([["unscoped-query@6", "unscoped-query@11"], [8]]);
+  });
+
+  it("count lines as the YAML parser does, whatever carriage returns a line holds", () => {
+    const text = `# Sync streams for the app.\r\r\r\r\n${streams("  # samesight-allow: unscoped-query -- a is scoped by owner", "  a:", "    auto_subscribe: true", "    query: SELECT * FROM a WHERE owner_id = auth.user_id()", "  b:", "    auto_subscribe: true", "    query: SELECT * FROM secrets")}`;
+    const r = lint(text);
+    expect([at(r.kept), r.allowed, r.unused.map((f) => f.line)]).toEqual([["unscoped-query@11"], [], [5]]);
+  });
+
+  it("cover a flow-style stream from where it starts to where it ends, not the next one on the same line", () => {
+    const text = [
+      "config: {edition: 3}",
+      "streams: {",
+      "  # samesight-allow: unscoped-query -- owner only",
+      '  a: {auto_subscribe: true, query: "SELECT * FROM a"}, b: {auto_subscribe: true, query: "SELECT * FROM secrets"}',
+      "}",
+      "",
+    ].join("\n");
+    const r = lint(text);
+    expect([r.allowed.map((f) => f.subjects?.[0]), r.kept.map((f) => f.subjects?.[0])]).toEqual([["a"], ["b"]]);
   });
 
   it("put text from the file on one line", () => {

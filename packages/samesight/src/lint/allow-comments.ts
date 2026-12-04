@@ -1,10 +1,13 @@
 /**
  * `# samesight-allow: <rule>[:<name>][, ...] -- <reason>` comments in a sync config: a
  * finding accepted next to the query it is about, with why, in the same diff as the query.
- * A comment at the end of a line covers the YAML node that starts on that line; one on a
- * line of its own covers the node that starts on the next line holding neither a comment
- * nor nothing; one before the document's first key covers the whole file. Comments are read
- * from the YAML itself, so a # inside a SQL string is never one.
+ * A comment at the end of a line covers the YAML node that starts first on that line; one on
+ * a line of its own covers the node that starts first on the next line holding neither a
+ * comment nor nothing; one before the document's first key covers the whole file. A node is
+ * a key with its value or an item of a list, covered from where it starts to where it ends,
+ * not by whole lines, so a node that starts on the same line after it (flow style) is not.
+ * Comments are read from the YAML itself, so a # inside a SQL string is never one, and lines
+ * are counted as the YAML parser counts them.
  */
 
 import { isMap, isPair, isScalar, isSeq, LineCounter, Parser, parseDocument, visit } from "yaml";
@@ -26,10 +29,19 @@ export interface AllowComment {
   column: number;
   entries: AllowEntry[];
   reason: string;
-  /** The lines it covers, or the whole file. */
-  scope: { from: number; to: number } | "file";
+  /** What it covers: the node's first and last lines, and its offsets in the text; or the whole file. */
+  scope: Scope | "file";
   /** Why it allows nothing, when it is written wrong; it is then reported, never applied. */
   problem?: string;
+}
+
+export interface Scope {
+  from: number;
+  to: number;
+  start: number;
+  end: number;
+  /** Where each line starts in the text, to place a finding's line and column. */
+  lineStarts: readonly number[];
 }
 
 /** How the comment is written, in the messages that say it is wrong. */
@@ -54,7 +66,10 @@ export function allowComments(text: string, rules: readonly string[]): AllowComm
   const comments = found.filter((c) => MARKER.test(c.source));
   if (!comments.length) return [];
 
-  const lines = text.split(/\r?\n|\r/);
+  // Lines as the parser counts them: only a line feed ends one.
+  const lineStarts = counter.lineStarts;
+  const count = lineStarts.length;
+  const lineText = (n: number) => text.slice(lineStarts[n - 1] ?? text.length, lineStarts[n] ?? text.length).replace(/\r?\n$/, "");
   const starts = nodeStarts(text);
   let first = Number.POSITIVE_INFINITY;
   for (const start of starts.keys()) first = Math.min(first, start);
@@ -62,26 +77,32 @@ export function allowComments(text: string, rules: readonly string[]): AllowComm
     const { line, col } = counter.linePos(c.offset);
     const parsed = parse(safe(c.source), rules);
     const comment = { line, column: col, ...parsed };
-    const before = (lines[line - 1] ?? "").slice(0, col - 1);
-    const node = (target: number) => ({ from: target, to: starts.get(target) ?? target });
+    const before = lineText(line).slice(0, col - 1);
+    const node = (target: number): Scope => {
+      const at = starts.get(target);
+      const start = lineStarts[target - 1] ?? text.length;
+      return at ? { from: target, to: at.to, start: at.start, end: at.end, lineStarts } : { from: target, to: target, start, end: start, lineStarts };
+    };
     if (before.trim()) return { ...comment, scope: node(line) };
     if (line < first) return { ...comment, scope: "file" };
     let next = line + 1;
-    while (next <= lines.length && /^\s*(#.*)?$/.test(lines[next - 1] ?? "")) next++;
-    // Nothing after it, or indented deeper than the line after it and no deeper than the one
-    // before it (a list item's - counting as indentation): it may be about the lines above.
+    while (next <= count && /^\s*(#.*)?$/.test(lineText(next))) next++;
+    // Nothing after it, or indented deeper than the line after it: it may be about the lines
+    // above, unless the line before it opens the block the next line is in (a key ending in :
+    // with a list at its own indentation after it, or a lone -).
     let previous = line - 1;
-    while (previous >= 1 && /^\s*(#.*)?$/.test(lines[previous - 1] ?? "")) previous--;
-    const indent = (n: number, items = false) => (items ? /^\s*(?:-\s+)*/ : /^\s*/).exec(lines[n - 1] ?? "")?.[0].length ?? 0;
-    const deeper = col - 1 > indent(next) && previous >= 1 && col - 1 <= indent(previous, true);
+    while (previous >= 1 && /^\s*(#.*)?$/.test(lineText(previous))) previous--;
+    const indent = (n: number) => /^\s*/.exec(lineText(n))?.[0].length ?? 0;
+    const opens = previous >= 1 && /:\s*(#.*)?$|^\s*-\s*$/.test(lineText(previous)) && indent(previous) <= indent(next);
+    const deeper = col - 1 > indent(next) && !opens;
     const misplaced =
-      next > lines.length ? "nothing follows it" : deeper ? `it is indented deeper than line ${next}, the first after it, so it may be meant for the lines above; put it right above the query or stream it is about, at that line's indentation` : undefined;
+      next > count ? "nothing follows it" : deeper ? `it is indented deeper than line ${next}, the first after it, so it may be meant for the lines above; put it right above the query or stream it is about, at that line's indentation` : undefined;
     return { ...comment, scope: node(next), ...(misplaced && !parsed.problem ? { problem: misplaced } : {}) };
   });
 }
 
-/** A name from a comment as messages repeat it: quoted when it is not a plain name, and cut short. */
-const shown = (name: string) => named(name.length > 80 ? `${name.slice(0, 80)}...` : name);
+/** A name from a comment as messages repeat it: quoted when it is not a plain name, and when cut short, with the cut marked outside the quotes. */
+const shown = (name: string) => (name.length > 80 ? `${JSON.stringify(name.slice(0, 80))} (cut)` : named(name));
 
 /** The entries and reason of one comment, or what is wrong with it. */
 function parse(source: string, rules: readonly string[]): Pick<AllowComment, "entries" | "reason" | "problem"> {
@@ -107,19 +128,21 @@ function parse(source: string, rules: readonly string[]): Pick<AllowComment, "en
 }
 
 /**
- * For each line a YAML node starts on, the last line of the widest node starting there: a
- * key and its value, or an item of a list.
+ * For each line a YAML node starts on, the node that starts first there (the widest, of
+ * those starting at the same place): a key and its value, or an item of a list, with its
+ * offsets and its last line.
  */
-function nodeStarts(text: string): Map<number, number> {
+function nodeStarts(text: string): Map<number, { start: number; end: number; to: number }> {
   const counter = new LineCounter();
   const doc = parseDocument(text, { lineCounter: counter, logLevel: "silent" });
-  const out = new Map<number, number>();
+  const out = new Map<number, { start: number; end: number; to: number }>();
   const line = (offset: number) => counter.linePos(offset).line;
   const add = (start: number, end: number) => {
-    // An end offset sits just past the node, often at the start of the next line.
     const from = line(start);
-    const to = line(Math.max(start, end - 1));
-    out.set(from, Math.max(out.get(from) ?? from, to));
+    // An end offset sits just past the node, often at the start of the next line.
+    const node = { start, end, to: line(Math.max(start, end - 1)) };
+    const had = out.get(from);
+    if (!had || start < had.start || (start === had.start && end > had.end)) out.set(from, node);
   };
   visit(doc, {
     Pair(_, pair) {
@@ -182,7 +205,12 @@ export function applyAllowComments(
   return { kept, allowed, unused };
 }
 
+/** Whether the finding stands inside what the comment covers: by its line and column, not its line alone. */
 function covers(c: AllowComment, f: LintFinding): boolean {
   if (c.scope === "file") return true;
-  return f.line !== undefined && f.line >= c.scope.from && f.line <= c.scope.to;
+  if (f.line === undefined) return false;
+  const lineStart = c.scope.lineStarts[f.line - 1];
+  if (lineStart === undefined) return false;
+  const at = lineStart + (f.column ?? 1) - 1;
+  return at >= c.scope.start && at < c.scope.end;
 }
