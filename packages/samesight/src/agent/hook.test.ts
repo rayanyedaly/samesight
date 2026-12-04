@@ -35,9 +35,24 @@ describe("agentHook", () => {
       "samesight lint found 1 error after this edit:",
       expect.stringMatching(/^powersync\/sync-config\.yaml:7:9 {2}error {2}unscoped-query {2}stream user_data, queries\[0\] sends every row of lists to every user/),
       "  Fix: references/unscoped-query.md in the samesight skill, or https://rayanyedaly.github.io/samesight/rules/unscoped-query",
-      "Fix the errors above before going on. If a finding is intended, ask the user before accepting it with --allow.",
+      "Fix the errors above before going on. If a finding is intended, ask the user before accepting it with a samesight-allow comment or --allow.",
       "",
     ]);
+  });
+
+  it("says which findings samesight-allow comments accepted, and lints past them with allowComments false", () => {
+    const commented = leaky.replace("      - SELECT", "      # samesight-allow: unscoped-query -- lists are shared\u2028::error::x\n      - SELECT");
+    const dir = project({ "sync-config.yaml": commented, "supabase/migrations/1_lists.sql": migration });
+    const r = hook(dir, edited(dir, "sync-config.yaml"));
+    expect([r.code, r.stderr]).toEqual([0, ""]);
+    expect(context(r).split("\n")).toEqual([
+      "samesight lint: no findings in sync-config.yaml. Lint reads files only; a clean lint does not show that no rows leak (samesight audit tests that on the local stack).",
+      "1 finding accepted by samesight-allow comments (only the user adds or widens one):",
+      "  sync-config.yaml:8  unscoped-query, by the comment on line 7: lists are shared ::error::x",
+    ]);
+    const strict = hook(dir, edited(dir, "sync-config.yaml"), { ...NONE, allowComments: false });
+    expect(strict.code).toBe(2);
+    expect(strict.stderr).toMatch(/^samesight lint found 1 error after this edit:/);
   });
 
   it("blocks on a sync config lint cannot read", () => {

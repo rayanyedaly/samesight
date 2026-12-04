@@ -28,6 +28,8 @@ export interface InitOptions {
   given: string[];
   migrationsDir?: string | undefined;
   allow: string[];
+  /** False to write --no-allow-comments into the hook command. */
+  allowComments?: boolean;
   print: boolean;
   skillDir?: string;
 }
@@ -50,8 +52,13 @@ const SAFE_VALUE = /^(?!-)(?=.*[A-Za-z0-9])[A-Za-z0-9_+:./ -]+$/;
 /** The values the hook command carries: lint's sync configs, migrations directory and --allow entries. */
 const hookValues = (o: Pick<InitOptions, "given" | "migrationsDir" | "allow">) => [...o.given, ...(o.migrationsDir ? [o.migrationsDir] : []), ...o.allow];
 
-/** The hook command's arguments: lint's sync configs, migrations and --allow. */
-const hookArgs = (o: Pick<InitOptions, "given" | "migrationsDir" | "allow">) => [...o.given, ...(o.migrationsDir ? ["--migrations", o.migrationsDir] : []), ...o.allow.flatMap((a) => ["--allow", a])];
+/** The hook command's arguments: lint's sync configs, migrations, --allow and --no-allow-comments. */
+const hookArgs = (o: Pick<InitOptions, "given" | "migrationsDir" | "allow" | "allowComments">) => [
+  ...o.given,
+  ...(o.migrationsDir ? ["--migrations", o.migrationsDir] : []),
+  ...o.allow.flatMap((a) => ["--allow", a]),
+  ...(o.allowComments === false ? ["--no-allow-comments"] : []),
+];
 
 /** The values the hook command cannot carry safely. */
 export function unsafeArgs(o: Pick<InitOptions, "given" | "migrationsDir" | "allow">): string[] {
@@ -63,7 +70,7 @@ export function unsafeArgs(o: Pick<InitOptions, "given" | "migrationsDir" | "all
  * one) and installs none; Yarn Plug'n'Play has no node_modules for npx to look in. Arguments
  * with a space are double-quoted, which every shell reads alike for the characters allowed.
  */
-export function hookCommand(o: Pick<InitOptions, "root" | "given" | "migrationsDir" | "allow">): string {
+export function hookCommand(o: Pick<InitOptions, "root" | "given" | "migrationsDir" | "allow" | "allowComments">): string {
   const run = existsSync(join(o.root, ".pnp.cjs")) ? "yarn samesight" : "npx --no-install samesight";
   const unsafe = unsafeArgs(o);
   if (unsafe.length) throw new Error(`the hook command cannot carry ${unsafe.map((a) => JSON.stringify(a)).join(", ")}`);

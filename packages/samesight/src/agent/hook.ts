@@ -23,6 +23,8 @@ export interface HookOptions {
   given: string[];
   migrationsDir?: string | undefined;
   allow: string[];
+  /** False to ignore samesight-allow comments (--no-allow-comments). */
+  allowComments?: boolean;
 }
 
 export interface HookEnv {
@@ -112,11 +114,22 @@ function answer(input: string, options: HookOptions, env: HookEnv): HookResult {
   if (unknown.length) return context([`samesight lint could not run: --allow names no rule ${oneLine(unknown.join(", "))}; the rules are ${RULE_NAMES.join(", ")}.`, ...stale]);
   let run: LintRun;
   try {
-    run = runLint({ given: files, migrationsDir: options.migrationsDir, allow: options.allow, cwd: root });
+    run = runLint({ given: files, migrationsDir: options.migrationsDir, allow: options.allow, allowComments: options.allowComments, cwd: root });
   } catch (e) {
     return context([`samesight lint could not run: ${oneLine((e as Error).message)}`, ...stale]);
   }
-  const notes = [...(run.rlsChecked ? [] : [`No migrations were read (none in ${options.migrationsDir ?? MIGRATIONS_DIR}), so the RLS rules (rls-off, rls-open) did not run.`]), ...stale];
+  // Findings a comment accepted are said, so the user sees each one an edit may have added.
+  const byComment = sortFindings(run.allowed.filter((f) => f.allowedBy && "comment" in f.allowedBy));
+  const allowedNote = byComment.length
+    ? [
+        `${count(byComment.length, "finding")} accepted by samesight-allow comments (only the user adds or widens one):`,
+        ...byComment.map((f) => {
+          const by = f.allowedBy && "comment" in f.allowedBy ? f.allowedBy.comment : undefined;
+          return `  ${oneLine([f.file, f.line].filter((x) => x !== undefined).join(":"))}  ${f.rule}, by the comment on line ${by?.line}: ${oneLine(by?.reason ?? "")}`;
+        }),
+      ].join("\n")
+    : undefined;
+  const notes = [...(run.rlsChecked ? [] : [`No migrations were read (none in ${options.migrationsDir ?? MIGRATIONS_DIR}), so the RLS rules (rls-off, rls-open) did not run.`]), ...(allowedNote ? [allowedNote] : []), ...stale];
   const errors = run.kept.filter((f) => f.level === "error");
   if (!errors.length && !run.unreadable.length) {
     if (!run.kept.length) return context([`samesight lint: no findings in ${run.files.map(oneLine).join(", ")}. Lint reads files only; a clean lint does not show that no rows leak (samesight audit tests that on the local stack).`, ...notes]);
@@ -130,7 +143,7 @@ function answer(input: string, options: HookOptions, env: HookEnv): HookResult {
     ...(rest.length ? ["Not errors (decide these with the user):", ...entries(sortFindings(rest))] : []),
   ];
   // What to do comes last, and is kept however much is cut.
-  return { code: 2, stdout: "", stderr: `${cap(text, [...notes, "Fix the errors above before going on. If a finding is intended, ask the user before accepting it with --allow."])}\n` };
+  return { code: 2, stdout: "", stderr: `${cap(text, [...notes, "Fix the errors above before going on. If a finding is intended, ask the user before accepting it with a samesight-allow comment or --allow."])}\n` };
 }
 
 /** Whether a YAML file is a sync config: sync streams or legacy sync rules at its top level. */

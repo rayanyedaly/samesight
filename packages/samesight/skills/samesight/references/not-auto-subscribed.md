@@ -47,6 +47,12 @@ streams:
 
 Accept the note by stream name, or every on-demand stream with the rule alone:
 
+```yaml
+# samesight-allow: not-auto-subscribed:notebook_notes -- opened one notebook at a time
+```
+
+The comment covers the query below it (or the one on its line); above a stream or bucket name, all of its queries. It must say why after `--`: one with no reason, or with no such finding where it stands, is reported as [`unused-allow`](https://rayanyedaly.github.io/samesight/rules/unused-allow). Or accept it on the command line, where every place that lints the file has to carry it:
+
 ```bash
 npx samesight lint sync-config.yaml --allow not-auto-subscribed:notebook_notes
 npx samesight lint sync-config.yaml --allow not-auto-subscribed

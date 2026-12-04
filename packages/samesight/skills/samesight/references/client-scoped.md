@@ -43,6 +43,12 @@ Keep the parameter to narrow the rows, and compare the row with the user's own m
 
 When any client is meant to be able to ask for any of these rows, accept the finding by its stream or bucket name (or, for a stream, the table's):
 
+```yaml
+# samesight-allow: client-scoped:project_tasks -- any member may open any project
+```
+
+The comment covers the query below it (or the one on its line); above a stream or bucket name, all of its queries. It must say why after `--`: one with no reason, or with no such finding where it stands, is reported as [`unused-allow`](https://rayanyedaly.github.io/samesight/rules/unused-allow). Or accept it on the command line, where every place that lints the file has to carry it:
+
 ```bash
 npx samesight lint sync-config.yaml --allow client-scoped:project_tasks
 ```

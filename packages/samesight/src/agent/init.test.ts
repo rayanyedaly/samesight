@@ -184,6 +184,7 @@ describe("hookCommand", () => {
     expect(hookCommand({ root, given: ["app/sync config.yaml"], migrationsDir: "db/migrations", allow: ["unscoped-query:public_posts", "personal-columns"] })).toBe(
       'npx --no-install samesight agent hook "app/sync config.yaml" --migrations db/migrations --allow unscoped-query:public_posts --allow personal-columns',
     );
+    expect(hookCommand({ root, given: [], allow: [], allowComments: false })).toBe("npx --no-install samesight agent hook --no-allow-comments");
     writeFileSync(join(root, ".pnp.cjs"), "");
     expect(hookCommand({ root, given: [], allow: [] })).toBe("yarn samesight agent hook");
   });
