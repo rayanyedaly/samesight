@@ -47,6 +47,12 @@ Or from `app_metadata`, set from the server or an access token hook: `WHERE team
 
 Whatever the claim decides, every user can decide for themselves, so accept it only where that is harmless, such as a preference that only narrows rows the token already allows. Audit fails such a query all the same. Accept it by stream or bucket name:
 
+```yaml
+# samesight-allow: user-metadata:team_documents -- only narrows rows the token already allows
+```
+
+The comment covers the query below it (or the one on its line); above a stream or bucket name, all of its queries. It must say why after `--`: one with no reason, or with no such finding where it stands, is reported as [`unused-allow`](https://rayanyedaly.github.io/samesight/rules/unused-allow). Or accept it on the command line, where every place that lints the file has to carry it:
+
 ```bash
 npx samesight lint sync-config.yaml --allow user-metadata:team_documents
 ```

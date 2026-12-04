@@ -64,10 +64,11 @@ It lints the whole sync config each time, so a migration edit also reports error
 
 What the agent sees:
 
-- **An error finding, or a sync config lint cannot read**: the hook exits 2. Its message lists each finding (file, line, column, level, rule, message) with where to read the fix (the skill's reference for the rule, and its page here), and ends "Fix the errors above before going on. If a finding is intended, ask the user before accepting it with --allow." Claude Code and Codex give this to the agent as an error. The edit itself has already been made, and nothing undoes it.
+- **An error finding, or a sync config lint cannot read**: the hook exits 2. Its message lists each finding (file, line, column, level, rule, message) with where to read the fix (the skill's reference for the rule, and its page here), and ends "Fix the errors above before going on. If a finding is intended, ask the user before accepting it with a samesight-allow comment or --allow." Claude Code and Codex give this to the agent as an error. The edit itself has already been made, and nothing undoes it.
 - **Warnings and notes only**: they are passed as context, and do not count as an error. The skill tells the agent to decide them with you.
 - **Nothing found**: one line of context, which says lint reads files only and a clean lint does not show that no rows leak. [Audit](verify.md#audit-mode) tests that, on the local stack, when you run it.
 - **No migrations read**: the message or the context says the RLS rules (`rls-off`, `rls-open`) did not run.
+- **Findings a `# samesight-allow:` comment accepted**: each is listed for the agent, with the comment's line and its reason quoted. The skill tells the agent never to add, move or widen such a comment without you. The list is written for the agent, and you may not see it (Claude Code shows a hook's context only in its transcript view), so what keeps a comment from slipping in is the skill, your review of the diff, or the hook installed with `agent init --no-allow-comments`, which ignores the comments. `agent init` leaves a samesight hook already installed as it is, so to add the flag to one, edit its command, or remove it and run `agent init --no-allow-comments` again.
 - **An installed skill that differs from the package's**: one line saying `agent init` updates it.
 
 Names from the project's files (file names, streams, tables, policies) are put on one line each, so a name cannot pose as a line of the hook's own. A long list is cut to what a hook may pass, keeping the closing instruction.

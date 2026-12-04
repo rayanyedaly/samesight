@@ -75,6 +75,12 @@ The user's own email is in their session (`supabase.auth.getUser()`), so the app
 
 When the group does need the column, such as a team directory with emails, accept the finding by column, by table, or by stream:
 
+```yaml
+# samesight-allow: personal-columns:members.email -- the team directory shows emails
+```
+
+The comment covers the query below it (or the one on its line); above a stream or bucket name, all of its queries. It must say why after `--`: one with no reason, or with no such finding where it stands, is reported as [`unused-allow`](https://rayanyedaly.github.io/samesight/rules/unused-allow). Or accept it on the command line, where every place that lints the file has to carry it:
+
 ```bash
 npx samesight lint sync-config.yaml --migrations supabase/migrations --allow personal-columns:members.email
 npx samesight lint sync-config.yaml --migrations supabase/migrations --allow personal-columns:members

@@ -94,7 +94,7 @@ export const personalColumns: LintRule = defineRule(RULE, ({ file, config, migra
           rule: RULE,
           level: level(q),
           file,
-          ...lineOf(q.sql),
+          ...lineOf(q.sql, q.stream),
           subjects: [q.stream, table, ...columns],
           message: `${kind} ${q.stream}, ${q.query} sends ${text} (${why(c.personal, c.jsonKey)}) to ${reach.join(", and to ")}, not only the row's owner; ${advice}`,
         });

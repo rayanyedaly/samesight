@@ -72,6 +72,7 @@ The rules, and how to fix each one:
 | `rls-off` | warning | A synced table whose migrations never enable row level security. | [references/rls-off.md](references/rls-off.md) |
 | `rls-open` | warning | A policy on a synced table that lets any client or any signed-in user through. | [references/rls-open.md](references/rls-open.md) |
 | `personal-columns` | warning, or info | A column that likely holds personal data, sent to users other than the row's owner. | [references/personal-columns.md](references/personal-columns.md) |
+| `unused-allow` | warning | A samesight-allow comment that allows nothing. | [references/unused-allow.md](references/unused-allow.md) |
 <!-- /rules -->
 
 Read the rule's reference before you change anything. Each one has an example, the output lint prints on it, the fix, and how a deliberate finding is accepted.
@@ -89,7 +90,8 @@ Keep the app working. A fix that drops rows the app needs is not a fix; if the o
 
 Never do these without the user's explicit say-so, given for this finding:
 
-- accept a finding with `--allow`, or add `--allow` to a hook command, a CI workflow, a package script or any other place lint runs;
+- accept a finding with a `# samesight-allow:` comment in the sync config, or add, move or widen one (a rule without a name, or a comment above a whole stream, above `streams:` or `bucket_definitions:`, or before the first key, accepts more than one finding);
+- accept a finding with `--allow`, or add or remove `--allow` or `--no-allow-comments` in a hook command, a CI workflow, a package script or any other place lint runs;
 - weaken, widen or delete an RLS policy, a grant or a filter in the sync config to make a finding go away;
 - disable RLS on a table, or mark a column `samesight:not-personal`, to quiet lint.
 

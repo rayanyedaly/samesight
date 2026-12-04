@@ -6,6 +6,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { allowComments, applyAllowComments } from "./allow-comments.ts";
 import { applyAllow, exitCode, type LintFinding, type Unreadable } from "./finding.ts";
 import { findSyncConfig, lintSyncConfig, MIGRATIONS_DIR, RULE_NAMES, SYNC_CONFIG_FILES } from "./lint.ts";
 import { type Migrations, readMigrations } from "./migrations.ts";
@@ -15,8 +16,9 @@ export interface LintRun {
   files: string[];
   /** Whether migrations were read, so the RLS rules ran. */
   rlsChecked: boolean;
-  /** Findings --allow did not accept. */
+  /** Findings neither a samesight-allow comment nor --allow accepted, unused comments among them. */
   kept: LintFinding[];
+  /** Findings a comment or --allow accepted, each with its `allowedBy`. */
   allowed: LintFinding[];
   unreadable: Unreadable[];
   /** What a run says on stderr about the files it could not read, in order. */
@@ -32,6 +34,8 @@ export interface LintOptions {
   migrationsDir?: string | undefined;
   /** --allow entries; check them with `unknownRules` first. */
   allow: string[];
+  /** False to ignore samesight-allow comments in the sync configs (--no-allow-comments). */
+  allowComments?: boolean;
   /** Where relative paths start. */
   cwd: string;
 }
@@ -46,12 +50,23 @@ export function runLint(o: LintOptions): LintRun {
   const files = syncConfigs(o.given, "lint", o.cwd);
   const migrations = migrationsIn(o.migrationsDir, o.cwd)?.migrations;
   const findings: LintFinding[] = [];
+  const byComment: LintFinding[] = [];
   const unreadable: Unreadable[] = [];
   const messages: string[] = [];
   for (const file of files) {
     const path = resolve(o.cwd, file);
     try {
-      findings.push(...lintSyncConfig(readFileSync(path, "utf8"), file, undefined, migrations));
+      const text = readFileSync(path, "utf8");
+      const found = lintSyncConfig(text, file, undefined, migrations);
+      if (o.allowComments === false) findings.push(...found);
+      else {
+        // A file's comments first, so --allow sees what they leave, unused comments included.
+        // Without migrations the RLS rules do not run and personal-columns sees only listed columns.
+        const incomplete = migrations ? [] : ["rls-off", "rls-open", "personal-columns"];
+        const { kept, allowed, unused } = applyAllowComments(file, found, allowComments(text, RULE_NAMES), incomplete);
+        findings.push(...kept, ...unused);
+        byComment.push(...allowed);
+      }
     } catch (e) {
       // The system's message names the path read; say the file as given, as for the rest.
       if (e instanceof Error && path !== file) e.message = e.message.split(path).join(file);
@@ -60,7 +75,8 @@ export function runLint(o: LintOptions): LintRun {
       messages.push(bad.message);
     }
   }
-  const { kept, allowed } = applyAllow(findings, o.allow);
+  const { kept, allowed: byFlag } = applyAllow(findings, o.allow);
+  const allowed = [...byComment, ...byFlag];
   return { files, rlsChecked: migrations !== undefined, kept, allowed, unreadable, messages, code: unreadable.length ? 2 : exitCode(kept) };
 }
 

@@ -24,7 +24,7 @@ import { outputPaths, plan } from "./generate.ts";
 import { draftPolicy, findMembership, roleValues } from "./init.ts";
 import { introspect, projectDbUrl, withLocalClient } from "./introspect.ts";
 import { buildIR, CompileError } from "./ir.ts";
-import { formatLint, type Unreadable } from "./lint/finding.ts";
+import { allowedSummary, formatLint, type Unreadable } from "./lint/finding.ts";
 import { formatGithub } from "./lint/github.ts";
 import { lintDocument } from "./lint/json.ts";
 import { lineFinder, MIGRATIONS_DIR, RULE_NAMES } from "./lint/lint.ts";
@@ -80,7 +80,12 @@ Options:
                     more users than there, or may (a query or columns no longer read)
   --allow <rule>[:<name>]
                     lint and agent init/hook: accept a rule's findings, all of them or those
-                    about one stream, bucket, table or policy; repeatable
+                    about one stream, bucket, table or policy; repeatable. In the sync
+                    config, # samesight-allow: <rule>[:<name>] -- <reason> above a query
+                    (or at the end of its line) accepts its findings there
+  --no-allow-comments
+                    lint and agent init/hook: ignore samesight-allow comments, so only
+                    --allow accepts a finding
   --format <text|json|sarif|github|markdown>
                     lint: text (default), one JSON object, one SARIF 2.1.0 log, or GitHub
                     Actions annotations, on stdout; notes on stderr; exposure: text
@@ -136,7 +141,11 @@ async function main(argv: string[]): Promise<number> {
     console.error(`samesight: ${message}`);
     return 2;
   }
-  if (command === "lint") return lint(positionals.slice(1), values.migrations, values.allow ?? [], values.format ?? "text");
+  if (values["no-allow-comments"] !== undefined && command !== "lint" && !(command === "agent" && positionals[1] === "init")) {
+    console.error("samesight: --no-allow-comments is for samesight lint, samesight agent init and samesight agent hook");
+    return 2;
+  }
+  if (command === "lint") return lint(positionals.slice(1), values.migrations, values.allow ?? [], values.format ?? "text", values["no-allow-comments"] !== true);
   if (command === "agent") return agent(positionals.slice(1), values);
   if (command === "exposure") {
     // Accepting an option it does not use would look like it worked.
@@ -237,6 +246,7 @@ const OPTIONS = {
   migrations: { type: "string" },
   against: { type: "string" },
   allow: { type: "string", multiple: true },
+  "no-allow-comments": { type: "boolean" },
   format: { type: "string" },
   agents: { type: "string" },
   print: { type: "boolean" },
@@ -280,7 +290,7 @@ function printLintError(e: unknown): void {
 }
 
 /** Exit 0 clean (or warnings only), 1 on an error finding, 2 when a file cannot be read; in every format. */
-function lint(given: string[], migrationsDir: string | undefined, allow: string[], format: string): number {
+function lint(given: string[], migrationsDir: string | undefined, allow: string[], format: string, allowComments: boolean): number {
   if (!FORMATS.includes(format)) {
     console.error(`samesight: --format must be text, json, sarif or github, not "${format}"`);
     return 2;
@@ -294,7 +304,7 @@ function lint(given: string[], migrationsDir: string | undefined, allow: string[
   }
   const run = (() => {
     try {
-      return runLint({ given, migrationsDir, allow, cwd: process.cwd() });
+      return runLint({ given, migrationsDir, allow, allowComments, cwd: process.cwd() });
     } catch (e) {
       if (format === "json") printLintError(e);
       throw e;
@@ -318,7 +328,7 @@ function lint(given: string[], migrationsDir: string | undefined, allow: string[
   }
   // "No problems found" would be false for a file that was never checked.
   if (kept.length || !unreadable.length) console.log(formatLint(kept));
-  if (allowed.length) console.log(`${allowed.length} finding${allowed.length === 1 ? "" : "s"} allowed by --allow`);
+  if (allowed.length) console.log(allowedSummary(allowed));
   if (unreadable.length) console.error(`${unreadable.length} of ${found.length} file(s) could not be read, so nothing in them was checked.`);
   return code;
 }
@@ -457,7 +467,8 @@ function exposureAgainst(
   return diffed.some((d) => d.diff.widened) ? 1 : 0;
 }
 
-const AGENT_USAGE = "samesight agent init [file ...] [--migrations <dir>] [--allow <rule>[:<name>]] [--agents claude,codex,cursor] [--print], or samesight agent hook [file ...] [--migrations <dir>] [--allow <rule>[:<name>]]";
+const HOOK_USAGE = "samesight agent hook [file ...] [--migrations <dir>] [--allow <rule>[:<name>]] [--no-allow-comments]";
+const AGENT_USAGE = `samesight agent init [file ...] [--migrations <dir>] [--allow <rule>[:<name>]] [--no-allow-comments] [--agents claude,codex,cursor] [--print], or ${HOOK_USAGE}`;
 
 /**
  * `samesight agent init`: installs the skill and the post-edit hook. `samesight agent hook`:
@@ -471,7 +482,7 @@ async function agent(args: string[], values: ReturnType<typeof flags>["values"])
     return 2;
   }
   // Main runs `agent hook` before any flag is read; here a flag came first.
-  console.error("samesight: agent hook must come first, before any flag: samesight agent hook [file ...] [--migrations <dir>] [--allow <rule>[:<name>]]");
+  console.error(`samesight: agent hook must come first, before any flag: ${HOOK_USAGE}`);
   return 2;
 }
 
@@ -481,16 +492,23 @@ async function agent(args: string[], values: ReturnType<typeof flags>["values"])
  * every edit (a hook command written by a later samesight, say).
  */
 async function agentHookLine(argv: string[]): Promise<number> {
-  const { positionals: given, values, tokens } = parseArgs({ args: argv, allowPositionals: true, strict: false, tokens: true, options: { migrations: { type: "string" }, allow: { type: "string", multiple: true } } });
+  const { positionals: given, values, tokens } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    strict: false,
+    tokens: true,
+    options: { migrations: { type: "string" }, allow: { type: "string", multiple: true }, "no-allow-comments": { type: "boolean" } },
+  });
   if (tokens.some((t) => t.kind === "option" && (t.name === "help" || t.name === "h"))) {
-    process.stdout.write("Usage: samesight agent hook [file ...] [--migrations <dir>] [--allow <rule>[:<name>]]\nRun by an agent's post-edit hook, with the hook's JSON on stdin; samesight agent init installs it.\n");
+    process.stdout.write(`Usage: ${HOOK_USAGE}\nRun by an agent's post-edit hook, with the hook's JSON on stdin; samesight agent init installs it.\n`);
     return 0;
   }
-  const other = tokens.filter((t) => t.kind === "option" && t.name !== "migrations" && t.name !== "allow").map((t) => (t.kind === "option" ? t.rawName : ""));
+  const other = tokens.filter((t) => t.kind === "option" && !["migrations", "allow", "no-allow-comments"].includes(t.name)).map((t) => (t.kind === "option" ? t.rawName : ""));
   const migrations = values.migrations;
   const allow = values.allow ?? [];
-  if (other.length || typeof migrations === "boolean" || !Array.isArray(allow) || allow.some((a) => typeof a !== "string")) {
-    process.stderr.write(`samesight agent hook: ${other.length ? `it does not take ${other.join(", ")}` : "--migrations and --allow each take a value"}; nothing checked. It takes [file ...], --migrations <dir> and --allow <rule>[:<name>]\n`);
+  const noComments = values["no-allow-comments"];
+  if (other.length || typeof migrations === "boolean" || !Array.isArray(allow) || allow.some((a) => typeof a !== "string") || (noComments !== undefined && noComments !== true)) {
+    process.stderr.write(`samesight agent hook: ${other.length ? `it does not take ${other.join(", ")}` : "--migrations and --allow each take a value, and --no-allow-comments none"}; nothing checked. It takes ${HOOK_USAGE.replace("samesight agent hook ", "")}\n`);
     return 0;
   }
   const input = await readStdin();
@@ -498,7 +516,7 @@ async function agentHookLine(argv: string[]): Promise<number> {
     process.stderr.write("samesight agent hook: the hook payload on stdin is over 5 MB; nothing checked\n");
     return 0;
   }
-  const result = agentHook(input, { given, migrationsDir: migrations, allow: allow as string[] }, { projectDir: process.env.CLAUDE_PROJECT_DIR, cwd: process.cwd(), win32: process.platform === "win32" });
+  const result = agentHook(input, { given, migrationsDir: migrations, allow: allow as string[], allowComments: noComments !== true }, { projectDir: process.env.CLAUDE_PROJECT_DIR, cwd: process.cwd(), win32: process.platform === "win32" });
   process.stdout.write(result.stdout);
   process.stderr.write(result.stderr);
   return result.code;
@@ -507,7 +525,7 @@ async function agentHookLine(argv: string[]): Promise<number> {
 function agentInitCommand(given: string[], values: ReturnType<typeof flags>["values"]): number {
   const unused = (["policy", "db", "table", "format"] as const).find((o) => values[o] !== undefined);
   if (unused) {
-    console.error(`samesight: agent init does not take --${unused}; it takes [file ...], --migrations, --allow, --agents and --print`);
+    console.error(`samesight: agent init does not take --${unused}; it takes [file ...], --migrations, --allow, --no-allow-comments, --agents and --print`);
     return 2;
   }
   const agents = (values.agents ?? AGENTS.join(",")).split(",").map((a) => a.trim()).filter(Boolean);
@@ -522,7 +540,7 @@ function agentInitCommand(given: string[], values: ReturnType<typeof flags>["val
     console.error(`samesight: --allow names no rule ${unknown.join(", ")}; the rules are ${RULE_NAMES.join(", ")}`);
     return 2;
   }
-  const result = agentInit({ root: process.cwd(), agents: [...new Set(agents)] as Agent[], given, migrationsDir: values.migrations, allow, print: values.print ?? false });
+  const result = agentInit({ root: process.cwd(), agents: [...new Set(agents)] as Agent[], given, migrationsDir: values.migrations, allow, allowComments: values["no-allow-comments"] !== true, print: values.print ?? false });
   for (const line of result.lines) console.log(line);
   return result.code;
 }

@@ -3,7 +3,7 @@
  * verifier's stream checks all start from this.
  */
 
-import { parse } from "yaml";
+import { isAlias, isMap, isScalar, parse, parseDocument } from "yaml";
 
 export interface Stream {
   name: string;
@@ -18,6 +18,26 @@ export interface Stream {
 const TOP_LEVEL = new Set(["config", "streams"]);
 const STREAM_KEYS = new Set(["auto_subscribe", "priority", "with", "query", "queries"]);
 
+/**
+ * A name two keys of a top-level section share once read as strings (1 and "1", true and
+ * "true", or a key and an alias of it), which YAML lets through and only one of which is
+ * read: lint and audit cannot say which stream or bucket a query belongs to.
+ */
+export function repeatedName(yaml: string, section: "streams" | "bucket_definitions"): string | undefined {
+  const doc = parseDocument(yaml, { logLevel: "silent" });
+  const map = doc.get(section, true);
+  if (!isMap(map)) return undefined;
+  const seen = new Set<string>();
+  for (const pair of map.items) {
+    const key = isAlias(pair.key) ? pair.key.resolve(doc) : pair.key;
+    if (!isScalar(key)) continue;
+    const name = key.value === null ? "" : String(key.value);
+    if (seen.has(name)) return name;
+    seen.add(name);
+  }
+  return undefined;
+}
+
 /** The streams of an Edition 3 sync config; throws on anything it cannot read in full. */
 export function parseStreams(yaml: string): Stream[] {
   // Warnings off: the yaml package prints them with lines of the file under them, which a
@@ -27,6 +47,8 @@ export function parseStreams(yaml: string): Stream[] {
   const unknown = Object.keys(doc).filter((k) => !TOP_LEVEL.has(k));
   if (unknown.length) throw new Error(`the sync config has ${unknown.join(", ")}, which this check does not read; only streams are supported`);
   if (!isObject(doc.streams)) throw new Error("the sync config has no streams: section");
+  const twice = repeatedName(yaml, "streams");
+  if (twice !== undefined) throw new Error(`two streams are named ${twice}`);
   return Object.entries(doc.streams).map(([name, s]) => {
     if (!isObject(s)) throw new Error(`stream ${name} is not a mapping`);
     const extra = Object.keys(s).filter((k) => !STREAM_KEYS.has(k));

@@ -96,17 +96,17 @@ export function tableOf(sql: string): string {
 }
 
 /**
- * Each table the config sends to devices, with the first query that sends it. Queries
+ * Each table the config sends to devices, with the first query that sends it and its stream or bucket. Queries
  * audit cannot read are left out (unreadable-query reports them). Names are as Postgres
  * resolves them, so they match a migration's.
  */
-export function sentTables(config: SyncConfig): Map<string, string> {
-  const out = new Map<string, string>();
+export function sentTables(config: SyncConfig): Map<string, { sql: string; stream: string }> {
+  const out = new Map<string, { sql: string; stream: string }>();
   for (const s of config.streams) {
     for (const q of s.queries) {
       try {
         const { table } = outputTable(q.sql);
-        if (!out.has(table)) out.set(table, q.sql);
+        if (!out.has(table)) out.set(table, { sql: q.sql, stream: s.name });
       } catch {}
     }
   }

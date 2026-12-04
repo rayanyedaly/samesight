@@ -36,6 +36,35 @@ describe("runLint", () => {
     expect([run.kept.length, run.allowed.map((f) => f.rule), run.rlsChecked, run.code]).toEqual([0, ["unscoped-query"], false, 0]);
   });
 
+  it("applies a file's samesight-allow comments before --allow, and none of them with allowComments false", () => {
+    const dir = tempDir();
+    const commented = leaky.replace("      - SELECT * FROM lists\n", "      # samesight-allow: unscoped-query -- lists are shared\n      - SELECT * FROM lists\n");
+    const stale = owned.replace("      - SELECT", "      # samesight-allow: unscoped-query -- fixed since\n      - SELECT");
+    writeFileSync(join(dir, "a.yaml"), commented);
+    writeFileSync(join(dir, "b.yaml"), stale);
+    const run = runLint({ given: ["a.yaml", "b.yaml"], allow: [], cwd: dir });
+    expect(run.allowed.map((f) => [f.file, f.rule, f.allowedBy])).toEqual([["a.yaml", "unscoped-query", { comment: { line: 8, reason: "lists are shared" } }]]);
+    expect(run.kept.map((f) => [f.file, f.rule, f.line])).toEqual([["b.yaml", "unused-allow", 8]]);
+    expect(run.code).toBe(0);
+    // --allow sees what the comments leave, unused comments included.
+    const quiet = runLint({ given: ["a.yaml", "b.yaml"], allow: ["unused-allow"], cwd: dir });
+    expect([quiet.kept, quiet.allowed.map((f) => f.allowedBy)]).toEqual([[], [{ comment: { line: 8, reason: "lists are shared" } }, { flag: "unused-allow" }]]);
+    const strict = runLint({ given: ["a.yaml", "b.yaml"], allow: [], allowComments: false, cwd: dir });
+    expect([strict.kept.map((f) => [f.file, f.rule]), strict.allowed, strict.code]).toEqual([[["a.yaml", "unscoped-query"]], [], 1]);
+  });
+
+  it("calls comments for rules that need migrations unused only when migrations were read", () => {
+    const dir = tempDir();
+    const config = "config:\n  edition: 3\nstreams:\n  mine:\n    auto_subscribe: true\n    # samesight-allow: rls-off, rls-open, personal-columns -- checked by hand\n    query: SELECT * FROM lists WHERE owner_id = auth.user_id()\n";
+    writeFileSync(join(dir, "sync-config.yaml"), config);
+    const without = runLint({ given: [], allow: [], cwd: dir });
+    expect(without.kept).toEqual([]);
+    mkdirSync(join(dir, "supabase", "migrations"), { recursive: true });
+    writeFileSync(join(dir, "supabase", "migrations", "0001_lists.sql"), migration);
+    const withMigrations = runLint({ given: [], allow: [], cwd: dir });
+    expect(withMigrations.kept.map((f) => [f.rule, f.line, f.subjects])).toEqual([["unused-allow", 6, ["rls-off", "rls-open", "personal-columns"]]]);
+  });
+
   it("returns what it would say about a file it cannot read, and prints nothing", () => {
     const dir = tempDir();
     writeFileSync(join(dir, "bad.yaml"), "streams: [\n");

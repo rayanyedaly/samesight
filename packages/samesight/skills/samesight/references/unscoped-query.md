@@ -49,6 +49,12 @@ For rows shared through another table, compare the row with the user's own set: 
 
 When every user is meant to receive the rows, such as a table public by design, accept the finding by stream, bucket or table name:
 
+```yaml
+# samesight-allow: unscoped-query:notes -- every user reads the release notes
+```
+
+The comment covers the query below it (or the one on its line); above a stream or bucket name, all of its queries. It must say why after `--`: one with no reason, or with no such finding where it stands, is reported as [`unused-allow`](https://rayanyedaly.github.io/samesight/rules/unused-allow). Or accept it on the command line, where every place that lints the file has to carry it:
+
 ```bash
 npx samesight lint sync-config.yaml --allow unscoped-query:notes
 ```

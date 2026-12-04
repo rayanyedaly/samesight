@@ -36,7 +36,7 @@ function opens(p: Policy): string[] {
 export const rlsOpen: LintRule = defineRule(RULE, ({ file, config, migrations, lineOf }) => {
   if (!migrations) return [];
   const out: LintFinding[] = [];
-  for (const [table, sql] of sentTables(config)) {
+  for (const [table, { sql, stream }] of sentTables(config)) {
     for (const p of migrations.policies.get(table) ?? []) {
       const who = p.roles.filter((r) => CLIENT_ROLES.includes(r));
       const what = opens(p);
@@ -45,7 +45,7 @@ export const rlsOpen: LintRule = defineRule(RULE, ({ file, config, migrations, l
         rule: RULE,
         level: "warning",
         file,
-        ...lineOf(sql),
+        ...lineOf(sql, stream),
         subjects: [table, p.name],
         message: `policy "${p.name}" on ${table} (${p.file}:${p.line}) lets ${list(who.map((r) => WHO[r] as string))} ${list(what)} through the Supabase API, whatever the sync config sends`,
       });

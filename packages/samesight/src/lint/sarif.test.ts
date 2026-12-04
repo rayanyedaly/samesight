@@ -68,6 +68,15 @@ describe("formatSarif", () => {
     });
   });
 
+  it("suppresses a finding a comment allowed in source, with the comment's line and reason, and one --allow allowed externally", () => {
+    const f = { rule: "unscoped-query", level: "warning" as const, file: "s.yaml", line: 4, message: "m" };
+    const log = formatSarif({ kept: [], allowed: [{ ...f, allowedBy: { comment: { line: 3, reason: "the catalogue is public" } } }, { ...f, allowedBy: { flag: "unscoped-query:products" } }], unreadable: [] }, "1.0.0");
+    expect(log.runs[0]?.results.map((r) => r.suppressions)).toEqual([
+      [{ kind: "inSource", justification: "samesight-allow comment on line 3: the catalogue is public" }],
+      [{ kind: "external", justification: "allowed with --allow unscoped-query:products" }],
+    ]);
+  });
+
   it("succeeds with no notifications when every file was read", () => {
     expect(formatSarif({ kept: [], allowed: [], unreadable: [] }, "0.1.0").runs[0]?.invocations).toEqual([{ executionSuccessful: true }]);
   });

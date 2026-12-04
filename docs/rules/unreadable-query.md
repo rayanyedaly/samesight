@@ -63,6 +63,12 @@ Audit fails its Sync config section on the same query, with the same reason, and
 
 When the query is right and you check it some other way, accept the finding by stream or bucket name. Audit still refuses the config.
 
+```yaml
+# samesight-allow: unreadable-query:my_notes -- checked by the notes integration tests
+```
+
+The comment covers the query below it (or the one on its line); above a stream or bucket name, all of its queries. It must say why after `--`: one with no reason, or with no such finding where it stands, is reported as [`unused-allow`](unused-allow.md). Or accept it on the command line, where every place that lints the file has to carry it:
+
 ```bash
 npx samesight lint sync-config.yaml --allow unreadable-query:my_notes
 ```

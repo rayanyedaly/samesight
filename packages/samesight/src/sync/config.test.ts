@@ -54,6 +54,11 @@ bucket_definitions:
     expect(() => parseSyncConfig("bucket_definitions:\n  a:\n    data: [1]\n")).toThrow(/data must be a SQL string/);
     expect(() => parseSyncConfig("bucket_definitions:\n  a:\n    query: SELECT 1\n    data: [SELECT * FROM t]\n")).toThrow(/a has query/);
     expect(() => parseSyncConfig("bucket_definitions: {}\nextra: 1\n")).toThrow(/has extra/);
+    // Keys YAML keeps apart but the config reads as one name: which stream is which is unclear.
+    expect(() => parseSyncConfig('streams:\n  1:\n    query: SELECT 1\n  "1":\n    query: SELECT 2\n')).toThrow(/^two streams are named 1$/);
+    expect(() => parseSyncConfig('streams:\n  true:\n    query: SELECT 1\n  "true":\n    query: SELECT 2\n')).toThrow(/^two streams are named true$/);
+    expect(() => parseSyncConfig("streams:\n  &k b:\n    query: SELECT 1\n  *k :\n    query: SELECT 2\n")).toThrow(/two streams are named b|Map keys must be unique/);
+    expect(() => parseSyncConfig('bucket_definitions:\n  1:\n    data: [SELECT 1]\n  "1":\n    data: [SELECT 2]\n')).toThrow(/^two bucket definitions are named 1$/);
   });
 });
 

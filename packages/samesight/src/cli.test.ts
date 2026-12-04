@@ -512,12 +512,25 @@ describe("samesight agent hook", () => {
     for (const args of [["--format", "json"], ["--frob"], ["--migrations"]]) {
       const r = await piped(["agent", "hook", ...args], "{}");
       expect([r.code, r.stdout], args.join(" ")).toEqual([0, ""]);
-      expect(r.stderr, args.join(" ")).toMatch(/^samesight agent hook: (it does not take --\w+|--migrations and --allow each take a value); nothing checked\./);
+      expect(r.stderr, args.join(" ")).toMatch(/^samesight agent hook: (it does not take --\w+|--migrations and --allow each take a value, and --no-allow-comments none); nothing checked\./);
     }
     const help = await cli(["agent", "hook", "--help"]);
     expect([help.code, help.stdout]).toEqual([0, expect.stringMatching(/^Usage: samesight agent hook \[file \.\.\.\] /)]);
     const late = await cli(["--allow", "rls-off", "agent", "hook"]);
     expect([late.code, late.stderr]).toEqual([2, expect.stringMatching(/^samesight: agent hook must come first, before any flag: /)]);
+  });
+
+  it("lints past samesight-allow comments with --no-allow-comments, as agent init writes it", { timeout: 30_000 }, async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, "sync-config.yaml"), "config:\n  edition: 3\nstreams:\n  all:\n    auto_subscribe: true\n    # samesight-allow: unscoped-query -- public\n    query: SELECT * FROM customers\n");
+    const payload = JSON.stringify({ session_id: "s", cwd: dir, hook_event_name: "PostToolUse", tool_name: "Edit", tool_input: { file_path: join(dir, "sync-config.yaml") } });
+    const env = { ...process.env, CLAUDE_PROJECT_DIR: dir };
+    const lenient = await piped(["agent", "hook"], payload, env);
+    expect([lenient.code, lenient.stdout]).toEqual([0, expect.stringContaining("accepted by samesight-allow comments")]);
+    const strict = await piped(["agent", "hook", "--no-allow-comments"], payload, env);
+    expect([strict.code, strict.stderr]).toEqual([2, expect.stringMatching(/^samesight lint found 1 error after this edit:\nsync-config\.yaml:7:12 {2}error {2}unscoped-query/)]);
+    const valued = await piped(["agent", "hook", "--no-allow-comments=x"], payload, env);
+    expect([valued.code, valued.stderr]).toEqual([0, expect.stringMatching(/^samesight agent hook: --migrations and --allow each take a value, and --no-allow-comments none; nothing checked\./)]);
   });
 
   it("says when a payload is over 5 MB, rather than that there is none", { timeout: 30_000 }, async () => {
@@ -531,15 +544,24 @@ describe("samesight agent init", () => {
     const dir = tempDir();
     writeFileSync(join(dir, "sync-config.yaml"), "config:\n  edition: 3\nstreams:\n  all:\n    auto_subscribe: true\n    query: SELECT * FROM customers WHERE owner_id = auth.user_id()\n");
     const print = await cli(["agent", "init", "--print", "--agents", "claude"], dir);
-    expect([print.code, print.stdout.split("\n")[0]]).toEqual([0, ".claude/skills/samesight: would create (10 files)"]);
+    expect([print.code, print.stdout.split("\n")[0]]).toEqual([0, ".claude/skills/samesight: would create (11 files)"]);
+    const strict = await cli(["agent", "init", "--print", "--agents", "codex", "--no-allow-comments"], dir);
+    expect(strict.stdout).toContain("npx --no-install samesight agent hook --no-allow-comments");
     const made = await cli(["agent", "init", "--agents", "codex,codex"], dir);
-    expect([made.code, made.stdout.split("\n").slice(0, 2)]).toEqual([0, [".agents/skills/samesight: created (10 files)", ".codex/hooks.json: created, with the samesight hook"]]);
+    expect([made.code, made.stdout.split("\n").slice(0, 2)]).toEqual([0, [".agents/skills/samesight: created (11 files)", ".codex/hooks.json: created, with the samesight hook"]]);
     const agents = await cli(["agent", "init", "--agents", "claude,vim"], dir);
     expect([agents.code, agents.stderr]).toEqual([2, "samesight: --agents takes claude, codex, cursor, comma-separated, not vim\n"]);
     const allow = await cli(["agent", "init", "--allow", "nope"], dir);
     expect([allow.code, allow.stderr]).toEqual([2, expect.stringMatching(/^samesight: --allow names no rule nope; the rules are /)]);
     const injected = await cli(["agent", "init", "--allow", "rls-off:$(id)"], dir);
     expect([injected.code, injected.stdout]).toEqual([2, expect.stringMatching(/^not writing anything: the hook command would carry "rls-off:\$\(id\)"/)]);
+  });
+
+  it("takes --no-allow-comments with lint, and refuses it with any other command", { timeout: 30_000 }, async () => {
+    for (const args of [["exposure"], ["agent", "nope"], ["init"]]) {
+      const r = await cli([...args, "--no-allow-comments"]);
+      expect([r.code, r.stderr], args.join(" ")).toEqual([2, "samesight: --no-allow-comments is for samesight lint, samesight agent init and samesight agent hook\n"]);
+    }
   });
 
   it("is the only command that takes --print and --agents", { timeout: 30_000 }, async () => {

@@ -65,6 +65,12 @@ When every signed-in user is meant to read every row, keep the policy and accept
 
 Accept the finding by table or policy name:
 
+```yaml
+# samesight-allow: rls-open:notes -- notes are public on the website too
+```
+
+The comment covers the query below it (or the one on its line); above a stream or bucket name, all of its queries. It must say why after `--`: one with no reason, or with no such finding where it stands, is reported as [`unused-allow`](https://rayanyedaly.github.io/samesight/rules/unused-allow). Or accept it on the command line, where every place that lints the file has to carry it:
+
 ```bash
 npx samesight lint sync-config.yaml --migrations supabase/migrations --allow rls-open:notes
 ```

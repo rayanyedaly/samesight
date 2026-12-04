@@ -23,6 +23,8 @@ export interface HookOptions {
   given: string[];
   migrationsDir?: string | undefined;
   allow: string[];
+  /** False to ignore samesight-allow comments (--no-allow-comments). */
+  allowComments?: boolean;
 }
 
 export interface HookEnv {
@@ -112,15 +114,28 @@ function answer(input: string, options: HookOptions, env: HookEnv): HookResult {
   if (unknown.length) return context([`samesight lint could not run: --allow names no rule ${oneLine(unknown.join(", "))}; the rules are ${RULE_NAMES.join(", ")}.`, ...stale]);
   let run: LintRun;
   try {
-    run = runLint({ given: files, migrationsDir: options.migrationsDir, allow: options.allow, cwd: root });
+    run = runLint({ given: files, migrationsDir: options.migrationsDir, allow: options.allow, allowComments: options.allowComments, cwd: root });
   } catch (e) {
     return context([`samesight lint could not run: ${oneLine((e as Error).message)}`, ...stale]);
   }
+  // Findings a comment accepted are listed after the rest, cut with them when the list is long,
+  // so the agent knows of each one and the reason from the file reads as quoted text.
+  const byComment = sortFindings(run.allowed.filter((f) => f.allowedBy && "comment" in f.allowedBy));
+  const accepted = byComment.length
+    ? [
+        `${count(byComment.length, "finding")} accepted by samesight-allow comments (only the user adds, moves or widens one):`,
+        ...byComment.map((f) => {
+          const by = f.allowedBy && "comment" in f.allowedBy ? f.allowedBy.comment : { line: 0, reason: "" };
+          const cut = by.reason.length > REASON ? ` (cut; ${by.reason.length} characters in the file)` : "";
+          return `  ${oneLine([f.file, f.line].filter((x) => x !== undefined).join(":"))}  ${f.rule}, by the comment on line ${by.line}, reason from the file: ${JSON.stringify(oneLine(by.reason.slice(0, REASON)))}${cut}`;
+        }),
+      ]
+    : [];
   const notes = [...(run.rlsChecked ? [] : [`No migrations were read (none in ${options.migrationsDir ?? MIGRATIONS_DIR}), so the RLS rules (rls-off, rls-open) did not run.`]), ...stale];
   const errors = run.kept.filter((f) => f.level === "error");
   if (!errors.length && !run.unreadable.length) {
-    if (!run.kept.length) return context([`samesight lint: no findings in ${run.files.map(oneLine).join(", ")}. Lint reads files only; a clean lint does not show that no rows leak (samesight audit tests that on the local stack).`, ...notes]);
-    return context([`samesight lint found ${count(run.kept.length, "finding")} in ${run.files.map(oneLine).join(", ")}, none of them an error. Decide each with the user.`, ...entries(sortFindings(run.kept))], notes);
+    if (!run.kept.length) return context([`samesight lint: no findings in ${run.files.map(oneLine).join(", ")}. Lint reads files only; a clean lint does not show that no rows leak (samesight audit tests that on the local stack).`, ...accepted], notes);
+    return context([`samesight lint found ${count(run.kept.length, "finding")} in ${run.files.map(oneLine).join(", ")}, none of them an error. Decide each with the user.`, ...entries(sortFindings(run.kept)), ...accepted], notes);
   }
   const rest = run.kept.filter((f) => f.level !== "error");
   const text = [
@@ -128,9 +143,10 @@ function answer(input: string, options: HookOptions, env: HookEnv): HookResult {
     ...entries(sortFindings(errors)),
     ...run.unreadable.map((u) => `${oneLine(u.file)}: cannot be read as a sync config: ${oneLine(u.error.split("\n")[0] ?? "")}`),
     ...(rest.length ? ["Not errors (decide these with the user):", ...entries(sortFindings(rest))] : []),
+    ...accepted,
   ];
   // What to do comes last, and is kept however much is cut.
-  return { code: 2, stdout: "", stderr: `${cap(text, [...notes, "Fix the errors above before going on. If a finding is intended, ask the user before accepting it with --allow."])}\n` };
+  return { code: 2, stdout: "", stderr: `${cap(text, [...notes, "Fix the errors above before going on. If a finding is intended, ask the user before accepting it with a samesight-allow comment or --allow."])}\n` };
 }
 
 /** Whether a YAML file is a sync config: sync streams or legacy sync rules at its top level. */
@@ -149,6 +165,9 @@ function looksLikeSyncConfig(path: string): boolean {
 
 /** Text from the project's files on one line: a name holding a newline cannot start a line of its own. */
 const oneLine = (s: string) => s.replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim();
+
+/** How much of a comment's reason the hook repeats. */
+const REASON = 200;
 
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 
