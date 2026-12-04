@@ -8,6 +8,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { LineCounter, parseDocument, Scalar, visit } from "yaml";
 import { parseSyncConfig, type SyncConfig } from "../sync/config.ts";
+import { UNUSED_ALLOW } from "./allow-comments.ts";
 import type { LintFinding } from "./finding.ts";
 import type { Migrations } from "./migrations.ts";
 import { clientScoped } from "./rules/client-scoped.ts";
@@ -49,8 +50,8 @@ export { RULE_INFO, type RuleInfo } from "./rule-info.ts";
 
 export const RULES: LintRule[] = [unscopedQuery, clientScoped, userMetadata, unreadableQuery, notAutoSubscribed, rlsOff, rlsOpen, personalColumns];
 
-/** Every rule's name, as findings and --allow use it. */
-export const RULE_NAMES = RULES.map((r) => r.ruleName);
+/** Every rule's name, as findings and --allow use it: the rules, then unused-allow, which reports allow comments that allow nothing. */
+export const RULE_NAMES = [...RULES.map((r) => r.ruleName), UNUSED_ALLOW];
 
 /** Every rule's findings for one sync config; throws when the file cannot be read as one. */
 export function lintSyncConfig(text: string, file: string, rules: LintRule[] = RULES, migrations?: Migrations): LintFinding[] {

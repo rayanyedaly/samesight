@@ -39,8 +39,11 @@ describe("applyAllow", () => {
     const a = finding({ rule: "unscoped-query", subjects: ["global", "customers"] });
     const b = finding({ rule: "unscoped-query", subjects: ["user_data", "todos"] });
     const c = finding({ rule: "rls-off", subjects: ["Notes"] });
-    expect(applyAllow([a, b, c], ["unscoped-query:customers"])).toEqual({ kept: [b, c], allowed: [a] });
-    expect(applyAllow([a, b, c], ["unscoped-query"])).toEqual({ kept: [c], allowed: [a, b] });
+    const by = (flag: string) => (f: typeof a) => ({ ...f, allowedBy: { flag } });
+    expect(applyAllow([a, b, c], ["unscoped-query:customers"])).toEqual({ kept: [b, c], allowed: [a].map(by("unscoped-query:customers")) });
+    expect(applyAllow([a, b, c], ["unscoped-query"])).toEqual({ kept: [c], allowed: [a, b].map(by("unscoped-query")) });
+    // The first entry that matches is the one named.
+    expect(applyAllow([a], ["unscoped-query", "unscoped-query:customers"]).allowed).toEqual([by("unscoped-query")(a)]);
     // Names match as written: a quoted table keeps its case.
     expect(applyAllow([c], ["rls-off:notes"]).allowed).toEqual([]);
     expect(applyAllow([a, b, c], [])).toEqual({ kept: [a, b, c], allowed: [] });

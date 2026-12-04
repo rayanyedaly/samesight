@@ -18,7 +18,11 @@ export interface LintFinding {
   message: string;
   /** Names --allow <rule>:<name> matches: the stream or bucket, the tables, the policy. */
   subjects?: string[];
+  /** On an allowed finding: the samesight-allow comment (its line and reason) or the --allow entry that accepted it. */
+  allowedBy?: AllowedBy;
 }
+
+export type AllowedBy = { comment: { line: number; reason: string } } | { flag: string };
 
 /** A file that could not be read as a sync config, and why. */
 export interface Unreadable {
@@ -67,6 +71,17 @@ export function summary(findings: LintFinding[]): string {
   return parts.length ? parts.join(", ") : "No problems found.";
 }
 
+/** How many findings were allowed, and by what: "1 finding allowed by --allow", "3 findings allowed: 1 by --allow, 2 by samesight-allow comments". */
+export function allowedSummary(allowed: LintFinding[]): string {
+  const n = allowed.length;
+  const byComment = allowed.filter((f) => f.allowedBy && "comment" in f.allowedBy).length;
+  const byFlag = n - byComment;
+  const findings = `${n} finding${n === 1 ? "" : "s"} allowed`;
+  if (!byComment) return `${findings} by --allow`;
+  if (!byFlag) return `${findings} by ${byComment === 1 ? "a samesight-allow comment" : "samesight-allow comments"}`;
+  return `${findings}: ${byFlag} by --allow, ${byComment} by ${byComment === 1 ? "a samesight-allow comment" : "samesight-allow comments"}`;
+}
+
 /** 1 when any finding is an error; warnings and notes do not fail a run. */
 export function exitCode(findings: LintFinding[]): 0 | 1 {
   return findings.some((f) => f.level === "error") ? 1 : 0;
@@ -80,8 +95,14 @@ export function exitCode(findings: LintFinding[]): 0 | 1 {
 export function applyAllow(findings: LintFinding[], allow: string[]): { kept: LintFinding[]; allowed: LintFinding[] } {
   const entries = allow.map((a) => {
     const at = a.indexOf(":");
-    return at === -1 ? { rule: a, name: undefined } : { rule: a.slice(0, at), name: a.slice(at + 1) };
+    return at === -1 ? { flag: a, rule: a, name: undefined } : { flag: a, rule: a.slice(0, at), name: a.slice(at + 1) };
   });
-  const allowed = (f: LintFinding) => entries.some((e) => e.rule === f.rule && (e.name === undefined || (f.subjects ?? []).includes(e.name)));
-  return { kept: findings.filter((f) => !allowed(f)), allowed: findings.filter(allowed) };
+  const kept: LintFinding[] = [];
+  const allowed: LintFinding[] = [];
+  for (const f of findings) {
+    const by = entries.find((e) => e.rule === f.rule && (e.name === undefined || (f.subjects ?? []).includes(e.name)));
+    if (by) allowed.push({ ...f, allowedBy: { flag: by.flag } });
+    else kept.push(f);
+  }
+  return { kept, allowed };
 }
