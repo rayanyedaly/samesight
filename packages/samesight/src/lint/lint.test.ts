@@ -94,6 +94,7 @@ describe("lineOf", () => {
     const members = applyMigrations([{ file: "m.sql", sql: "create table members (id uuid primary key, org_id uuid, user_id uuid references auth.users, email text);\nalter table members enable row level security;" }]);
     const cases: [string, string, boolean, typeof members | undefined][] = [
       ["client-scoped", "SELECT * FROM todos WHERE list_id = subscription.parameter('list')", true, undefined],
+      ["client-scoped", "SELECT * FROM docs WHERE id = subscription.parameter('id') AND auth.parameter('app_metadata') ->> 'role' = 'admin'", true, undefined],
       ["user-metadata", "SELECT * FROM tasks WHERE team_id = auth.parameter('user_metadata') ->> 'team'", true, undefined],
       ["unreadable-query", "SELECT * FROM lists JOIN shares ON shares.list_id = lists.id WHERE lists.owner_id = auth.user_id()", true, undefined],
       ["not-auto-subscribed", "SELECT * FROM notes WHERE owner_id = auth.user_id()", false, undefined],
@@ -121,6 +122,15 @@ describe("lineOf", () => {
   it("places a query an alias repeats at the alias, in its own stream", () => {
     const text = "config:\n  edition: 3\nstreams:\n  a:\n    auto_subscribe: true\n    query: &q SELECT * FROM lists\n  b:\n    auto_subscribe: true\n    query: *q\n";
     expect(lineFinder(text)("SELECT * FROM lists", "b")).toEqual({ line: 9, column: 12 });
+    // An alias to a whole stream, or to a list of queries, counts where it stands too.
+    const stream = "streams:\n  a: &base\n    query: SELECT * FROM todos\n  b: *base\n";
+    expect(lineFinder(stream)("SELECT * FROM todos", "b")).toEqual({ line: 4, column: 6 });
+    const list = "streams:\n  a:\n    queries: &qs\n      - SELECT * FROM todos\n  b:\n    queries: *qs\n";
+    expect(lineFinder(list)("SELECT * FROM todos", "b")).toEqual({ line: 6, column: 14 });
+    // A number an alias repeats is no query, and breaks nothing.
+    expect(lineFinder("x: &n 5\ny: *n\nq: SELECT 1\n")("SELECT 1")).toEqual({ line: 3, column: 4 });
+    // A key is never taken for a query.
+    expect(lineFinder("x-note:\n  SELECT * FROM secrets: 1\n")("SELECT * FROM secrets")).toBeUndefined();
     expect(lintSyncConfig(text, "s.yaml").map((f) => [f.subjects?.[0], f.line])).toEqual([
       ["a", 6],
       ["b", 9],

@@ -9,7 +9,7 @@
 
 import { parse } from "yaml";
 import type { Finding } from "../doctor.ts";
-import { parseStreams, type Stream } from "./streams.ts";
+import { parseStreams, repeatedName, type Stream } from "./streams.ts";
 
 export interface SyncConfig {
   kind: "streams" | "bucket definitions";
@@ -53,6 +53,8 @@ export function parseSyncConfig(yaml: string): SyncConfig {
   const unknown = Object.keys(doc).filter((k) => !RULES_TOP_LEVEL.has(k));
   if (unknown.length) throw new Error(`the sync config has ${unknown.join(", ")}, which audit mode does not read`);
   if (!isObject(doc.bucket_definitions)) throw new Error("bucket_definitions is not a mapping");
+  const twice = repeatedName(yaml, "bucket_definitions");
+  if (twice !== undefined) throw new Error(`two bucket definitions are named ${twice}`);
   const findings: Finding[] = [];
   const streams = Object.entries(doc.bucket_definitions).map(([name, d]): Stream => {
     if (!isObject(d)) throw new Error(`bucket definition ${name} is not a mapping`);

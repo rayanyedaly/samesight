@@ -89,8 +89,9 @@ export function lineFinder(text: string): (sql: string, owner?: string) => Posit
     copies.push({ position, ...(owner !== undefined ? { owner } : {}) });
   };
   visit(doc, {
-    Scalar(_, node, path) {
-      if (typeof node.value !== "string" || !node.range) return;
+    Scalar(role, node, path) {
+      // A key names a value; it is never a query.
+      if (role === "key" || typeof node.value !== "string" || !node.range) return;
       const key = collapse(node.value);
       if (!key) return;
       const start = lines.linePos(node.range[0]);
@@ -105,11 +106,16 @@ export function lineFinder(text: string): (sql: string, owner?: string) => Posit
       record(key, position, ownerOf(path));
     },
     Alias(_, node, path) {
+      // Each string the alias brings in (one, or those of a map or list) counts as a copy where the alias stands.
       const target = node.resolve(doc);
-      if (!isScalar(target) || typeof target.value !== "string" || !node.range) return;
-      const key = collapse(target.value);
+      if (!node.range || !target) return;
       const start = lines.linePos(node.range[0]);
-      if (key) record(key, { line: start.line, column: start.col }, ownerOf(path));
+      const owner = ownerOf(path);
+      const add = (s: unknown) => {
+        if (isScalar(s) && typeof s.value === "string" && collapse(s.value)) record(collapse(s.value), { line: start.line, column: start.col }, owner);
+      };
+      if (isScalar(target)) add(target);
+      else visit(target, { Scalar: (k, s) => (k === "key" ? undefined : add(s)) });
     },
   });
   return (sql, owner) => {
@@ -126,7 +132,8 @@ function ownerOf(path: readonly unknown[]): string | undefined {
     if (!isPair(section) || !isScalar(section.key) || !["streams", "bucket_definitions"].includes(String(section.key.value))) continue;
     if (!isMap(path[i - 1]) || i - 1 !== 1) continue;
     const entry = path[i + 2];
-    if (isPair(entry) && isScalar(entry.key)) return String(entry.key.value);
+    // As the parsed config names it: a null key (null:, ~:) is "".
+    if (isPair(entry) && isScalar(entry.key)) return entry.key.value === null ? "" : String(entry.key.value);
   }
   return undefined;
 }
