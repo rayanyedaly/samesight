@@ -520,6 +520,19 @@ describe("samesight agent hook", () => {
     expect([late.code, late.stderr]).toEqual([2, expect.stringMatching(/^samesight: agent hook must come first, before any flag: /)]);
   });
 
+  it("lints past samesight-allow comments with --no-allow-comments, as agent init writes it", { timeout: 30_000 }, async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, "sync-config.yaml"), "config:\n  edition: 3\nstreams:\n  all:\n    auto_subscribe: true\n    # samesight-allow: unscoped-query -- public\n    query: SELECT * FROM customers\n");
+    const payload = JSON.stringify({ session_id: "s", cwd: dir, hook_event_name: "PostToolUse", tool_name: "Edit", tool_input: { file_path: join(dir, "sync-config.yaml") } });
+    const env = { ...process.env, CLAUDE_PROJECT_DIR: dir };
+    const lenient = await piped(["agent", "hook"], payload, env);
+    expect([lenient.code, lenient.stdout]).toEqual([0, expect.stringContaining("accepted by samesight-allow comments")]);
+    const strict = await piped(["agent", "hook", "--no-allow-comments"], payload, env);
+    expect([strict.code, strict.stderr]).toEqual([2, expect.stringMatching(/^samesight lint found 1 error after this edit:\nsync-config\.yaml:7:12 {2}error {2}unscoped-query/)]);
+    const valued = await piped(["agent", "hook", "--no-allow-comments=x"], payload, env);
+    expect([valued.code, valued.stderr]).toEqual([0, expect.stringMatching(/^samesight agent hook: --migrations and --allow each take a value, and --no-allow-comments none; nothing checked\./)]);
+  });
+
   it("says when a payload is over 5 MB, rather than that there is none", { timeout: 30_000 }, async () => {
     const r = await piped(["agent", "hook"], JSON.stringify({ tool_input: { content: "x".repeat(5_100_000) } }));
     expect(r).toEqual({ code: 0, stdout: "", stderr: "samesight agent hook: the hook payload on stdin is over 5 MB; nothing checked\n" });

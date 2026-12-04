@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyAllow, exitCode, formatLint, type LintFinding, summary } from "./finding.ts";
+import { allowedSummary, applyAllow, exitCode, formatLint, type LintFinding, summary } from "./finding.ts";
 
 const finding = (over: Partial<LintFinding>): LintFinding => ({ rule: "unscoped-query", level: "error", file: "sync-config.yaml", message: "m", ...over });
 
@@ -47,5 +47,15 @@ describe("applyAllow", () => {
     // Names match as written: a quoted table keeps its case.
     expect(applyAllow([c], ["rls-off:notes"]).allowed).toEqual([]);
     expect(applyAllow([a, b, c], [])).toEqual({ kept: [a, b, c], allowed: [] });
+  });
+});
+
+describe("allowedSummary", () => {
+  it("counts allowed findings by what accepted them", () => {
+    const flag = finding({ allowedBy: { flag: "unscoped-query" } });
+    const comment = finding({ allowedBy: { comment: { line: 3, reason: "public" } } });
+    expect(allowedSummary([flag])).toBe("1 finding allowed by --allow");
+    expect(allowedSummary([comment, comment])).toBe("2 findings allowed by samesight-allow comments");
+    expect(allowedSummary([flag, flag, comment])).toBe("3 findings allowed: 2 by --allow, 1 by a samesight-allow comment");
   });
 });

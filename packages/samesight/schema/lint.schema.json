@@ -36,7 +36,7 @@
         "subjects": { "type": "array", "items": { "type": "string" }, "description": "The stream or bucket, table, policy or column it is about: what --allow <rule>:<name> matches." },
         "allowedBy": {
           "type": "object",
-          "description": "On an allowed finding, what accepted it: a samesight-allow comment in the sync config (comment, with its line and reason) or an --allow entry as given (flag). It holds one of the two.",
+          "description": "On an allowed finding, what accepted it: a samesight-allow comment in the sync config (comment, with its line and reason) or an --allow entry as given (flag); samesight writes one of the two.",
           "additionalProperties": false,
           "properties": {
             "comment": {

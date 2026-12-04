@@ -47,12 +47,25 @@ describe("agentHook", () => {
     expect([r.code, r.stderr]).toEqual([0, ""]);
     expect(context(r).split("\n")).toEqual([
       "samesight lint: no findings in sync-config.yaml. Lint reads files only; a clean lint does not show that no rows leak (samesight audit tests that on the local stack).",
-      "1 finding accepted by samesight-allow comments (only the user adds or widens one):",
-      "  sync-config.yaml:8  unscoped-query, by the comment on line 7: lists are shared ::error::x",
+      "1 finding accepted by samesight-allow comments (only the user adds, moves or widens one):",
+      '  sync-config.yaml:8  unscoped-query, by the comment on line 7, reason from the file: "lists are shared ::error::x"',
     ]);
     const strict = hook(dir, edited(dir, "sync-config.yaml"), { ...NONE, allowComments: false });
     expect(strict.code).toBe(2);
     expect(strict.stderr).toMatch(/^samesight lint found 1 error after this edit:/);
+  });
+
+  it("keeps the errors when the accepted findings' reasons are long, cutting each reason short", () => {
+    const long = "x".repeat(10_000);
+    const text = `config:\n  edition: 3\nstreams:\n  a:\n    auto_subscribe: true\n    # samesight-allow: unscoped-query -- ${long}\n    query: SELECT * FROM a\n  b:\n    auto_subscribe: true\n    query: SELECT * FROM b\n`;
+    const dir = project({ "sync-config.yaml": text, "supabase/migrations/1.sql": "create table a (id uuid primary key);\nalter table a enable row level security;\ncreate table b (id uuid primary key);\nalter table b enable row level security;\n" });
+    const r = hook(dir, edited(dir, "sync-config.yaml"));
+    expect(r.code).toBe(2);
+    const lines = r.stderr.split("\n");
+    expect(lines[0]).toBe("samesight lint found 1 error after this edit:");
+    expect(lines[1]).toMatch(/^sync-config\.yaml:10:12 {2}error {2}unscoped-query {2}stream b,/);
+    expect(lines).toContainEqual(`  sync-config.yaml:7  unscoped-query, by the comment on line 6, reason from the file: "${"x".repeat(200)}..."`);
+    expect(r.stderr.length).toBeLessThan(9_500);
   });
 
   it("blocks on a sync config lint cannot read", () => {
@@ -129,7 +142,8 @@ describe("agentHook", () => {
     const options = { given: ["app/sync.yaml"], migrationsDir: "db", allow: [] };
     expect(hook(dir, edited(dir, "db/1.sql"), options).code).toBe(2);
     const allowed = hook(dir, edited(dir, "app/sync.yaml"), { ...options, allow: ["unscoped-query:lists"] });
-    expect([allowed.code, context(allowed)]).toEqual([0, expect.stringMatching(/^samesight lint: no findings in app\/sync\.yaml\./)]);
+    // Only what a comment accepted is listed; --allow is in the hook command for all to see.
+    expect([allowed.code, context(allowed).split("\n")]).toEqual([0, [expect.stringMatching(/^samesight lint: no findings in app\/sync\.yaml\. Lint reads files only;/)]]);
     const bad = hook(dir, edited(dir, "app/sync.yaml"), { ...options, migrationsDir: "nowhere" });
     expect([bad.code, context(bad)]).toEqual([0, "samesight lint could not run: no migrations directory at nowhere; check the path given to --migrations"]);
     const typo = hook(dir, edited(dir, "app/sync.yaml"), { ...options, allow: ["unscoped-querry"] });
